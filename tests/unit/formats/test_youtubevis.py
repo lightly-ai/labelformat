@@ -137,6 +137,24 @@ class TestYouTubeVISInstanceSegmentationTrackInput:
             )
         ]
 
+    def test_get_labels__compressed_rle(self, tmp_path: Path) -> None:
+        input_file = _write_youtube_vis_instance_segmentation_json(
+            tmp_path / "instances.json"
+        )
+        data = json.loads(input_file.read_text())
+        # pycocotools writes the counts [2, 4] as the string "24".
+        data["annotations"][0]["segmentations"][0]["counts"] = "24"
+        input_file.write_text(json.dumps(data))
+        label_input = YouTubeVISInstanceSegmentationTrackInput(input_file=input_file)
+
+        [label] = label_input.get_labels()
+
+        segmentation = label.objects[0].segmentations[0]
+        assert isinstance(segmentation, BinaryMaskSegmentation)
+        np.testing.assert_array_equal(
+            segmentation.get_binary_mask(), np.array([[0, 1, 1], [0, 1, 1]])
+        )
+
 
 class TestYouTubeVISInstanceSegmentationTrackInputExportImport:
     def test_import_export(self, tmp_path: Path) -> None:

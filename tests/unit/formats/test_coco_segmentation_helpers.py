@@ -1,4 +1,6 @@
-from typing import List, cast
+from __future__ import annotations
+
+from typing import cast
 
 import numpy as np
 import pytest
@@ -40,7 +42,7 @@ def test_coco_segmentation_to_binary_mask_rle_roundtrip() -> None:
     ],
 )
 def test_coco_segmentation_to_binary_mask_rle__compressed_counts(
-    counts: str, mask: List[List[int]]
+    counts: str, mask: list[list[int]]
 ) -> None:
     expected_mask = np.array(mask, dtype=np.int_)
     segmentation = cast(

@@ -44,6 +44,12 @@ def _decode_compressed_rle_counts(counts: str) -> list[int]:
     plus 48. The 0x20 bit marks that another character follows, and the 0x10 bit
     of the last character is the sign. From the fourth count on, a count is
     stored as the difference to the count two places before it.
+
+    Args:
+        counts: The compressed RLE counts string.
+
+    Returns:
+        The uncompressed RLE counts.
     """
     decoded: list[int] = []
     index = 0
