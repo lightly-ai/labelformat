@@ -129,6 +129,20 @@ class TestCOCOInstanceSegmentationInput:
         assert obj.segmentation.get_rle() == [1, 2, 1, 2]
         assert obj.is_crowd == (iscrowd == 1)
 
+    def test_get_labels__compressed_rle(self, tmp_path: Path) -> None:
+        # pycocotools writes the counts [2, 4] as the string "24".
+        input_file = _create_coco_instance_segmentation_file(
+            tmp_path=tmp_path,
+            segmentation={"counts": "24", "size": [2, 3]},
+            iscrowd=0,
+        )
+
+        [label] = COCOInstanceSegmentationInput(input_file=input_file).get_labels()
+
+        [obj] = label.objects
+        assert isinstance(obj.segmentation, BinaryMaskSegmentation)
+        assert obj.segmentation.get_rle() == [1, 2, 1, 2]
+
     @pytest.mark.parametrize("iscrowd", [0, 1])
     def test_get_labels__polygon(self, tmp_path: Path, iscrowd: int) -> None:
         input_file = _create_coco_instance_segmentation_file(
