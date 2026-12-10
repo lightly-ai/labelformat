@@ -397,18 +397,11 @@ def _fill_part(out: NDArray[np.bool_], points: NDArray[np.float64]) -> None:
     yc = y0[edge] + (cx - x0[edge]) * (y1[edge] - y0[edge]) / (x1[edge] - x0[edge])
     row = np.clip(_first_center_above(yc), r_lo, r_hi)
 
-    # Count the crossings in each cell. An odd count toggles inside/outside;
-    # XOR down each column turns the toggles into the fill. Counting with
-    # bincount is faster than np.bitwise_xor.at when there are many crossings.
-    box_height, box_width = r_hi - r_lo + 1, c_hi - c_lo
-    counts = np.bincount(
-        (row - r_lo) * box_width + (col - c_lo),
-        minlength=box_height * box_width,
-    )
-    # The cast wraps modulo 256, which keeps the parity, and avoids a second
-    # int64 array.
-    flips = counts.astype(np.uint8).reshape(box_height, box_width)
-    flips &= 1
+    # Each crossing toggles inside/outside. XOR down each column turns the
+    # toggles into the fill. With .at, two crossings in one cell both apply
+    # and cancel.
+    flips = np.zeros((r_hi - r_lo + 1, c_hi - c_lo), dtype=np.uint8)
+    np.bitwise_xor.at(flips, (row - r_lo, col - c_lo), 1)
     np.bitwise_xor.accumulate(flips, axis=0, out=flips)
     out[r_lo:r_hi, c_lo:c_hi] |= flips[:-1].view(bool)
 
