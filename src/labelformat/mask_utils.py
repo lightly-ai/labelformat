@@ -185,7 +185,9 @@ def _rdp(points: NDArray[np.float32], epsilon: float) -> NDArray[np.float32]:
     ) -> float:
         if np.allclose(a, b):
             return float(np.linalg.norm(p - a))
-        return float(abs(np.cross(b - a, a - p)) / np.linalg.norm(b - a))
+        # Spelled out: NumPy 2 rejects np.cross on 2-D vectors.
+        d, e = b - a, a - p
+        return float(abs(d[0] * e[1] - d[1] * e[0]) / np.linalg.norm(d))
 
     def _rec(pts: NDArray[np.float32]) -> NDArray[np.float32]:
         a, b = pts[0], pts[-1]
