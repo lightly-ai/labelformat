@@ -102,24 +102,24 @@ class TestMaskToMultipolygon:
     @pytest.mark.parametrize(
         "mask, expected",
         [
-            # single pixel
+            # A single pixel.
             ([[0, 0, 0], [0, 1, 0], [0, 0, 0]], [(1, 1), (2, 1), (2, 2), (1, 2)]),
-            # 2x2 square
+            # A 2x2 square.
             (
                 [[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]],
                 [(1, 1), (3, 1), (3, 3), (1, 3)],
             ),
-            # 1 px line
+            # A line 1 px high.
             (
                 [[0, 0, 0, 0, 0], [0, 1, 1, 1, 0], [0, 0, 0, 0, 0]],
                 [(1, 1), (4, 1), (4, 2), (1, 2)],
             ),
-            # L shape
+            # An L shape.
             (
                 [[1, 0], [1, 0], [1, 1]],
                 [(0, 0), (1, 0), (1, 2), (2, 2), (2, 3), (0, 3)],
             ),
-            # ^ shape
+            # A ^ shape.
             (
                 [[0, 1, 0], [1, 0, 1]],
                 [
@@ -137,21 +137,21 @@ class TestMaskToMultipolygon:
                     (1, 1),
                 ],
             ),
-            # two diagonal pixels
+            # Two pixels that touch diagonally.
             (
                 [[1, 0], [0, 1]],
                 [(0, 0), (1, 0), (1, 1), (2, 1), (2, 2), (1, 2), (1, 1), (0, 1)],
             ),
-            # ring with a hole: outer outline only
+            # A ring with a hole. Only the outer outline is traced.
             ([[1, 1, 1], [1, 0, 1], [1, 1, 1]], [(0, 0), (3, 0), (3, 3), (0, 3)]),
-            # two components: only the topmost-leftmost one
+            # Two components. Only the topmost-leftmost one is traced.
             ([[1, 0, 0], [0, 0, 1]], [(0, 0), (1, 0), (1, 1), (0, 1)]),
-            # two L shapes touching at two corners: one outline
+            # Two L shapes that touch at two corners. They give one outline.
             (
                 [[1, 1, 0], [1, 0, 1], [0, 1, 1]],
                 [(0, 0), (2, 0), (2, 1), (3, 1), (3, 3), (1, 3), (1, 2), (0, 2)],
             ),
-            # touches the image border
+            # A mask that touches the image border.
             ([[1, 1], [1, 1]], [(0, 0), (2, 0), (2, 2), (0, 2)]),
         ],
     )
