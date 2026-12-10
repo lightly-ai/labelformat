@@ -2,6 +2,7 @@
 
 import tempfile
 from pathlib import Path
+from typing import List, Tuple
 
 import cv2
 import numpy as np
@@ -15,6 +16,7 @@ from labelformat.mask_utils import (
     mask_to_multipolygon,
     match_image_mask_pairs,
 )
+from labelformat.model.multipolygon import MultiPolygon
 
 
 class TestBinarizeMask:
@@ -94,16 +96,83 @@ class TestExtractInstanceMasks:
 
 
 class TestMaskToMultipolygon:
-    def test_simple_rectangle(self) -> None:
-        """Test conversion of rectangular mask to multipolygon."""
+    @pytest.mark.parametrize(
+        "mask, expected",
+        [
+            # A single pixel.
+            ([[0, 0, 0], [0, 1, 0], [0, 0, 0]], [(1, 1), (2, 1), (2, 2), (1, 2)]),
+            # A 2x2 square.
+            (
+                [[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]],
+                [(1, 1), (3, 1), (3, 3), (1, 3)],
+            ),
+            # A line 1 px high.
+            (
+                [[0, 0, 0, 0, 0], [0, 1, 1, 1, 0], [0, 0, 0, 0, 0]],
+                [(1, 1), (4, 1), (4, 2), (1, 2)],
+            ),
+            # An L shape.
+            (
+                [[1, 0], [1, 0], [1, 1]],
+                [(0, 0), (1, 0), (1, 2), (2, 2), (2, 3), (0, 3)],
+            ),
+            # A ^ shape.
+            (
+                [[0, 1, 0], [1, 0, 1]],
+                [
+                    (1, 0),
+                    (2, 0),
+                    (2, 1),
+                    (3, 1),
+                    (3, 2),
+                    (2, 2),
+                    (2, 1),
+                    (1, 1),
+                    (1, 2),
+                    (0, 2),
+                    (0, 1),
+                    (1, 1),
+                ],
+            ),
+            # Two pixels that touch diagonally.
+            (
+                [[1, 0], [0, 1]],
+                [(0, 0), (1, 0), (1, 1), (2, 1), (2, 2), (1, 2), (1, 1), (0, 1)],
+            ),
+            # A ring with a hole. Only the outer outline is traced.
+            ([[1, 1, 1], [1, 0, 1], [1, 1, 1]], [(0, 0), (3, 0), (3, 3), (0, 3)]),
+            # Two components. Only the topmost-leftmost one is traced.
+            ([[1, 0, 0], [0, 0, 1]], [(0, 0), (1, 0), (1, 1), (0, 1)]),
+            # Two L shapes that touch at two corners. They give one outline.
+            (
+                [[1, 1, 0], [1, 0, 1], [0, 1, 1]],
+                [(0, 0), (2, 0), (2, 1), (3, 1), (3, 3), (1, 3), (1, 2), (0, 2)],
+            ),
+            # A mask that touches the image border.
+            ([[1, 1], [1, 1]], [(0, 0), (2, 0), (2, 2), (0, 2)]),
+        ],
+    )
+    def test_mask_to_multipolygon__exact_outline(
+        self, mask: List[List[int]], expected: List[Tuple[int, int]]
+    ) -> None:
+        result = mask_to_multipolygon(binary_mask=np.array(mask, dtype=np.uint8))
+        assert result.polygons == [[(float(x), float(y)) for x, y in expected]]
+
+    def test_mask_to_multipolygon__empty_mask(self) -> None:
+        mask: NDArray[np.uint8] = np.zeros((3, 3), dtype=np.uint8)
+        assert mask_to_multipolygon(binary_mask=mask) == MultiPolygon(polygons=[])
+
+    def test_mask_to_multipolygon__rdp_fallback_keeps_outline(self) -> None:
+        mask: NDArray[np.uint8] = np.array([[1, 1], [1, 1]], dtype=np.uint8)
+        result = mask_to_multipolygon(binary_mask=mask, approx_epsilon=0.3)
+        assert result.polygons == [[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]]
+
+    def test_mask_to_multipolygon__nonbinary_values(self) -> None:
         mask: NDArray[np.uint8] = np.array(
             [[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]], dtype=np.uint8
         )
-
-        multipolygon = mask_to_multipolygon(binary_mask=mask)
-        assert len(multipolygon.polygons) == 1
-        # Should have 4 corner points for rectangle
-        assert len(multipolygon.polygons[0]) >= 4
+        result = mask_to_multipolygon(binary_mask=(mask * 255).astype(np.uint8))
+        assert result.polygons == [[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)]]
 
 
 class TestMaskToBinaryMaskSegmentation:
