@@ -21,16 +21,20 @@ maskpair to Pascal VOC writes empty or shrunk masks. PR 1 fixes them first.
 
 - `multipolygon_to_mask`: a pixel is inside if its center is inside the polygon, with
   pycocotools' rules for edges, self-crossing parts and overlapping parts.
-- `mask_to_multipolygon` returns a polygon that `multipolygon_to_mask` turns back into the
-  original mask, holes filled. A hole is a background pixel that cannot reach the image border
-  through up, down, left and right steps (4-connected background, which matches the
-  8-connectivity of the mask).
+- For a mask with one 8-connected component, `mask_to_multipolygon` returns a polygon that
+  `multipolygon_to_mask` turns back into the original mask, holes filled. A hole is a background
+  pixel that cannot reach the image border through up, down, left and right steps (4-connected
+  background, which matches the 8-connectivity of the mask).
 - The Pascal VOC semantic writer rasterizes polygons with `multipolygon_to_mask`.
 
 ## Non-goals
 
 - Pixel-exact agreement with pycocotools (see Known difference).
 - Polygon holes. `MultiPolygon` has none, and `mask_to_multipolygon` keeps dropping holes.
+- Masks with more than one component. As today, `mask_to_multipolygon` traces only the
+  component that holds the topmost-leftmost pixel, and the docstring says so. Its only caller,
+  maskpair, splits the mask with `extract_instance_masks` first. A caller that needs every
+  component can do the same.
 - Keeping the old PIL pixels. No parameter, no second function: no known user needs them.
 - A pycocotools dependency, at runtime or in dev.
 - Faster connected components or other mask utilities.
@@ -104,27 +108,20 @@ pixel `(col, row)` as a vertex):
 **The new tracer** replaces `_trace_outer_contour` and `_find_boundary_pixels`. Input stays a
 `(height, width)` bitmask of 0 and 1, with the same signature. Pixels outside the image are background.
 A walk's state is a corner `(x, y)` and a direction (east, south, west, north). The mask is
-always on the walk's right, so outer outlines run clockwise on screen and holes
-counterclockwise.
+always on the walk's right, so the outline runs clockwise on screen.
 
-*Finding the outlines:*
+*Steps:*
 
-1. With numpy, find every *start corner*: the top-left corner of a mask pixel whose left, upper
-   and upper-left neighbors are background. Every 8-connected component's outer outline has
-   one start corner, at its topmost, then leftmost, pixel. An empty mask has none and returns
-   `MultiPolygon(polygons=[])`.
-2. Go through the start corners in row, then column order. Skip those in a *visited* set. Walk
-   from the others and add every start corner the walk passes to the set.
-3. Keep the outline if the walk's right turns minus left turns is +4 (outer), drop it at −4
-   (hole). The walk follows a hole when the hole passes a start corner, for example a 5×5 frame around a 3×3
-   hole with an extra mask pixel in the hole's bottom-right corner. Each kept outline is one
-   part, in start-corner order.
-4. If `approx_epsilon > 0`, simplify each kept outline with RDP, as today. If that leaves fewer
-   than 3 vertices (a 2×2 mask with `approx_epsilon=0.3` keeps only `(0,0) (0,2)`), keep the
+1. Find the topmost, then leftmost, mask pixel with numpy. Its top-left corner is the *start
+   corner*. Its left, upper and upper-left neighbors are background, so the start corner is on
+   the outer outline. An empty mask returns `MultiPolygon(polygons=[])`.
+2. Walk from the start corner (below). The outline is the one part of the result.
+3. If `approx_epsilon > 0`, simplify the outline with RDP, as today. If that leaves fewer than
+   3 vertices (a 2×2 mask with `approx_epsilon=0.3` keeps only `(0,0) (0,2)`), keep the
    unsimplified outline, so the part stays valid for `multipolygon_to_mask` and the writers.
    Today the same input fails in the writer.
 
-*One walk*, from a start corner heading east:
+*The walk*, from the start corner heading east:
 
 1. Move one unit.
 2. Read the two pixels just ahead:
@@ -167,20 +164,16 @@ every edge is horizontal or vertical and the round trip is exact. RDP adds diago
 gives up exactness.
 
 **Decisions I made:**
-- *The tracer keeps every outer outline.* Today it traces only the component that holds the
-  topmost-leftmost pixel. Maskpair passes one component at a time, so it still gets one part.
-- *An island inside a hole* comes out as its own part: redundant, since the outer outline
-  already fills it, but harmless.
+- *One component only*, as today (see Non-goals).
 - *Start corner and direction are fixed*, so tests can compare exact vertex lists.
-- *The RDP fallback* in step 4.
+- *The RDP fallback* in step 3.
 
 **Effect on users** (in the PR title): maskpair polygons, exported to COCO, YOLO and other formats, grow by
 about one pixel at the right and bottom and no longer list the outline twice.
 
 **Tests.** Exact vertex lists for: a single pixel, a 2×2 square, a 1 px line, an L shape, a
 `^` shape, two diagonal pixels, a ring with a hole (outer outline only), two separate
-components (two parts), the frame whose hole the walk passes (hole dropped), an island in a
-hole (two parts), the two L shapes (one outline), a mask touching the image border, an empty
+components (only the topmost-leftmost one), the two L shapes (one outline), a mask touching the image border, an empty
 mask, and the 2×2 mask with `approx_epsilon=0.3` (unsimplified outline). Update
 `test_simple_rectangle` to an exact vertex list.
 
@@ -232,8 +225,9 @@ Polygon masks shrink by about one border pixel (in the PR title).
   vertices, a closed ring (first vertex repeated), a sub-pixel sliver (the known difference),
   fewer than 3 vertices (raises), empty multipolygon. Work out the masks by hand. Write any mask
   taken from pycocotools into the test, so the tests do not need pycocotools.
-- *Round trip*, fixed seed: random masks → `mask_to_multipolygon` → `multipolygon_to_mask`
-  equals the mask with holes filled (holes found by a 4-neighbor flood fill from the border).
+- *Round trip*, fixed seed: for each component of random masks (from
+  `extract_instance_masks`), `mask_to_multipolygon` → `multipolygon_to_mask` equals the
+  component with holes filled (holes found by a 4-neighbor flood fill from the border).
 - *Writer:* update the expected mask in
   `test_save__rasterizes_polygon_masks_and_adds_background_class`.
 - *One-off pycocotools check*, outside the suite: a script comparing a few hundred random
