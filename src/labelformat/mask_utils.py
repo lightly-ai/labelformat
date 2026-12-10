@@ -315,8 +315,8 @@ def multipolygon_to_mask(
     object under about 2 px wide can get no pixels here and some in COCO.
 
     Raises:
-        ValueError: If a part has fewer than 3 vertices, or a vertex is NaN
-            or infinite.
+        ValueError: If a part has fewer than 3 vertices, or a vertex is NaN,
+            infinite or larger than 1e100 in absolute value.
     """
     out: NDArray[np.bool_] = np.zeros((height, width), dtype=bool)
     for polygon in multipolygon.polygons:
@@ -325,14 +325,19 @@ def multipolygon_to_mask(
                 f"Polygon must contain at least 3 points, got {len(polygon)}."
             )
         points = np.array(polygon, dtype=np.float64)
-        if not np.isfinite(points).all():
-            raise ValueError("Polygon vertices must be finite.")
+        # NaN fails this comparison too.
+        if not (np.abs(points) <= _VERTEX_LIMIT).all():
+            raise ValueError(
+                "Polygon vertices must be finite and at most 1e100 in absolute value."
+            )
         _fill_part(out=out, points=points)
     return out
 
 
 # Larger than any image size, small enough for exact int64 conversion.
 _COORD_LIMIT = 2.0**50
+# Vertices up to this size cannot overflow the edge-crossing computation.
+_VERTEX_LIMIT = 1e100
 
 
 def _first_center_above(v: NDArray[np.float64]) -> NDArray[np.int64]:

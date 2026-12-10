@@ -349,8 +349,10 @@ class TestMultipolygonToMask:
         assert not (mask_1 & mask_2).any()
         assert np.array_equal(union, mask_1 | mask_2)
 
-    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
-    def test_multipolygon_to_mask__non_finite_vertex_raises(self, bad: float) -> None:
+    @pytest.mark.parametrize(
+        "bad", [float("nan"), float("inf"), float("-inf"), 1e200, -1e200]
+    )
+    def test_multipolygon_to_mask__invalid_vertex_raises(self, bad: float) -> None:
         polygon = [(0.0, 0.0), (bad, 0.0), (2.0, 2.0)]
         with pytest.raises(ValueError, match="finite"):
             multipolygon_to_mask(
