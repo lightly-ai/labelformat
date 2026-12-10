@@ -1,6 +1,7 @@
 """Tests for mask utilities."""
 
 import tempfile
+from collections import deque
 from pathlib import Path
 from typing import List, Tuple
 
@@ -15,6 +16,7 @@ from labelformat.mask_utils import (
     mask_to_binary_mask_segmentation,
     mask_to_multipolygon,
     match_image_mask_pairs,
+    multipolygon_to_mask,
 )
 from labelformat.model.multipolygon import MultiPolygon
 
@@ -173,6 +175,215 @@ class TestMaskToMultipolygon:
         )
         result = mask_to_multipolygon(binary_mask=(mask * 255).astype(np.uint8))
         assert result.polygons == [[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)]]
+
+
+_RECTANGLE = [(1.0, 1.0), (4.0, 1.0), (4.0, 3.0), (1.0, 3.0)]
+_RECTANGLE_MASK = [
+    [0, 0, 0, 0, 0],
+    [0, 1, 1, 1, 0],
+    [0, 1, 1, 1, 0],
+    [0, 0, 0, 0, 0],
+]
+
+
+class TestMultipolygonToMask:
+    @pytest.mark.parametrize(
+        "polygons, width, height, expected",
+        [
+            pytest.param([_RECTANGLE], 5, 4, _RECTANGLE_MASK, id="rectangle"),
+            pytest.param(
+                [[(0.0, 0.0), (4.0, 0.0), (0.0, 4.0)]],
+                4,
+                4,
+                [[1, 1, 1, 1], [1, 1, 1, 0], [1, 1, 0, 0], [1, 0, 0, 0]],
+                id="triangle",
+            ),
+            pytest.param(
+                [[(-2.0, -1.0), (2.0, -1.0), (2.0, 2.0), (-2.0, 2.0)]],
+                4,
+                3,
+                [[1, 1, 0, 0], [1, 1, 0, 0], [0, 0, 0, 0]],
+                id="partly_outside_negative",
+            ),
+            pytest.param(
+                [
+                    [(0.0, 0.0), (3.0, 0.0), (3.0, 2.0), (0.0, 2.0)],
+                    [(1.0, 1.0), (4.0, 1.0), (4.0, 3.0), (1.0, 3.0)],
+                ],
+                4,
+                3,
+                [[1, 1, 1, 0], [1, 1, 1, 1], [0, 1, 1, 1]],
+                id="overlapping_parts",
+            ),
+            pytest.param(
+                [
+                    [(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)],
+                    [(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)],
+                ],
+                4,
+                4,
+                [[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]],
+                id="identical_parts",
+            ),
+            pytest.param(
+                [
+                    [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)],
+                    [(2.0, 0.0), (4.0, 0.0), (4.0, 2.0), (2.0, 2.0)],
+                ],
+                4,
+                2,
+                [[1, 1, 1, 1], [1, 1, 1, 1]],
+                id="shared_edge",
+            ),
+            pytest.param(
+                [[(0.0, 0.0), (4.0, 4.0), (4.0, 0.0), (0.0, 4.0)]],
+                4,
+                4,
+                [[0, 0, 0, 0], [1, 0, 0, 1], [1, 1, 1, 1], [1, 0, 0, 1]],
+                id="self_crossing",
+            ),
+            pytest.param(
+                [[(0.5, 0.5), (2.5, 0.5), (2.5, 2.5), (0.5, 2.5)]],
+                4,
+                4,
+                [[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]],
+                id="half_pixel_vertices",
+            ),
+            pytest.param(
+                [[(0.5, 0.5), (3.5, 3.5), (0.5, 3.5)]],
+                4,
+                4,
+                [[0, 0, 0, 0], [0, 0, 0, 0], [0, 1, 0, 0], [0, 1, 1, 0]],
+                id="diagonal_through_centers",
+            ),
+            pytest.param(
+                [list(reversed(_RECTANGLE))], 5, 4, _RECTANGLE_MASK, id="reversed"
+            ),
+            pytest.param(
+                [
+                    [
+                        (1.0, 1.0),
+                        (1.0, 1.0),
+                        (4.0, 1.0),
+                        (4.0, 3.0),
+                        (4.0, 3.0),
+                        (1.0, 3.0),
+                    ]
+                ],
+                5,
+                4,
+                _RECTANGLE_MASK,
+                id="repeated_vertices",
+            ),
+            pytest.param(
+                [_RECTANGLE + [(1.0, 1.0)]], 5, 4, _RECTANGLE_MASK, id="closed_ring"
+            ),
+            pytest.param(
+                [[(1.2, 0.0), (1.4, 0.0), (1.4, 3.0), (1.2, 3.0)]],
+                3,
+                3,
+                [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
+                id="subpixel_sliver",
+            ),
+            pytest.param([], 3, 2, [[0, 0, 0], [0, 0, 0]], id="empty"),
+        ],
+    )
+    def test_multipolygon_to_mask__expected_mask(
+        self,
+        polygons: List[List[Tuple[float, float]]],
+        width: int,
+        height: int,
+        expected: List[List[int]],
+    ) -> None:
+        result = multipolygon_to_mask(
+            multipolygon=MultiPolygon(polygons=polygons), width=width, height=height
+        )
+        assert result.dtype == np.bool_
+        assert np.array_equal(result, np.array(expected, dtype=bool))
+
+    def test_multipolygon_to_mask__fewer_than_3_vertices_raises(self) -> None:
+        with pytest.raises(ValueError, match="at least 3 points"):
+            multipolygon_to_mask(
+                multipolygon=MultiPolygon(polygons=[[(0.0, 0.0), (1.0, 1.0)]]),
+                width=3,
+                height=3,
+            )
+
+    def test_multipolygon_to_mask__part_fully_outside(self) -> None:
+        outside = MultiPolygon(polygons=[[(10.0, 10.0), (12.0, 10.0), (12.0, 12.0)]])
+        result = multipolygon_to_mask(multipolygon=outside, width=4, height=3)
+        assert np.array_equal(result, np.zeros((3, 4), dtype=bool))
+
+        rectangle = MultiPolygon(polygons=[_RECTANGLE])
+        for width, height in [(0, 0), (0, 3), (4, 0)]:
+            result = multipolygon_to_mask(
+                multipolygon=rectangle, width=width, height=height
+            )
+            assert result.shape == (height, width)
+
+    def test_multipolygon_to_mask__huge_polygon_outside_image(self) -> None:
+        huge = MultiPolygon(
+            polygons=[[(-1e4, -1e4), (1e4, -1e4), (1e4, 1e4), (-1e4, 1e4)]]
+        )
+        result = multipolygon_to_mask(multipolygon=huge, width=4, height=3)
+        assert np.array_equal(result, np.ones((3, 4), dtype=bool))
+
+    def test_multipolygon_to_mask__non_integer_vertices(self) -> None:
+        # Column centers 0.5, 1.5, 2.5 all lie in (0.3, 2.6]. Of the row centers,
+        # only 1.5 lies in (0.7, 2.4].
+        polygon = MultiPolygon(
+            polygons=[[(0.3, 0.7), (2.6, 0.7), (2.6, 2.4), (0.3, 2.4)]]
+        )
+        result = multipolygon_to_mask(multipolygon=polygon, width=3, height=3)
+        expected = [[0, 0, 0], [1, 1, 1], [0, 0, 0]]
+        assert np.array_equal(result, np.array(expected, dtype=bool))
+
+    def test_mask_to_multipolygon__round_trip(self) -> None:
+        rng = np.random.default_rng(0)
+        for _ in range(200):
+            mask = (rng.random((12, 15)) < 0.45).astype(np.uint8)
+            for component in extract_instance_masks(binary_mask=mask):
+                result = multipolygon_to_mask(
+                    multipolygon=mask_to_multipolygon(binary_mask=component),
+                    width=15,
+                    height=12,
+                )
+                assert np.array_equal(result, _fill_holes(component != 0))
+
+    def test_mask_to_multipolygon__large_mask_round_trips(self) -> None:
+        yy, xx = np.mgrid[0:300, 0:400]
+        mask = (((yy - 150) / 120) ** 2 + ((xx - 200) / 170) ** 2 <= 1).astype(np.uint8)
+        result = multipolygon_to_mask(
+            multipolygon=mask_to_multipolygon(binary_mask=mask), width=400, height=300
+        )
+        assert np.array_equal(result, mask != 0)
+
+
+def _fill_holes(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
+    """Fill background pixels that cannot reach the border in 4-neighbor steps."""
+    height, width = mask.shape
+    reached = np.zeros_like(mask)
+    queue = deque(
+        (row, col)
+        for row in range(height)
+        for col in range(width)
+        if (row in (0, height - 1) or col in (0, width - 1)) and not mask[row, col]
+    )
+    for row, col in queue:
+        reached[row, col] = True
+    while queue:
+        row, col = queue.popleft()
+        for r, c in ((row - 1, col), (row + 1, col), (row, col - 1), (row, col + 1)):
+            if (
+                0 <= r < height
+                and 0 <= c < width
+                and not mask[r, c]
+                and not reached[r, c]
+            ):
+                reached[r, c] = True
+                queue.append((r, c))
+    result: NDArray[np.bool_] = mask | ~reached
+    return result
 
 
 class TestMaskToBinaryMaskSegmentation:

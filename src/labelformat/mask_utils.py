@@ -280,6 +280,94 @@ def mask_to_multipolygon(
     return MultiPolygon(polygons=[polygon_points])
 
 
+def multipolygon_to_mask(
+    multipolygon: MultiPolygon, width: int, height: int
+) -> NDArray[np.bool_]:
+    """Rasterize a multipolygon to a (height, width) mask.
+
+    Pixel (col, row) covers [col, col+1] x [row, row+1]. It is inside a part if
+    its center (col+0.5, row+0.5) is inside the part. A center exactly on an
+    edge is outside on a left or top edge and inside on a right or bottom edge,
+    as in pycocotools, so parts that share an edge never both claim a pixel.
+    Within a part the even-odd rule applies, and the result is the union of
+    the parts. Pixels outside the image are dropped.
+
+    Unlike pycocotools, vertices are not rounded to 1/5 px. Where an edge
+    passes within about 0.1 px of a pixel center the two can disagree, so an
+    object under about 2 px wide can get no pixels here and some in COCO.
+
+    Raises:
+        ValueError: If a part has fewer than 3 vertices.
+    """
+    out: NDArray[np.bool_] = np.zeros((height, width), dtype=bool)
+    for polygon in multipolygon.polygons:
+        if len(polygon) < 3:
+            raise ValueError(
+                f"Polygon must contain at least 3 points, got {len(polygon)}."
+            )
+        _fill_part(out=out, points=np.array(polygon, dtype=np.float64))
+    return out
+
+
+def _first_center_above(v: NDArray[np.float64]) -> NDArray[np.int64]:
+    """Return the index of the first pixel whose center is greater than v."""
+    index: NDArray[np.int64] = np.floor(v - 0.5).astype(np.int64) + 1
+    return index
+
+
+def _center_range(lo: float, hi: float, size: int) -> Tuple[int, int]:
+    """Return [start, stop) of the pixels whose centers lie in (lo, hi], clipped."""
+    start, stop = np.clip(_first_center_above(np.array([lo, hi])), 0, size)
+    return int(start), int(stop)
+
+
+def _fill_part(out: NDArray[np.bool_], points: NDArray[np.float64]) -> None:
+    """OR the pixels whose centers are inside one part into out."""
+    height, width = out.shape
+    xs, ys = points[:, 0], points[:, 1]
+    # The part's bounding box in pixels, clipped to the image.
+    c_lo, c_hi = _center_range(lo=xs.min(), hi=xs.max(), size=width)
+    r_lo, r_hi = _center_range(lo=ys.min(), hi=ys.max(), size=height)
+    if c_lo >= c_hi or r_lo >= r_hi:
+        return
+
+    # Edges (p[i], p[i+1]), with the closing edge. A vertical edge covers no
+    # column center, so drop it.
+    x0, y0 = xs, ys
+    x1, y1 = np.roll(xs, -1), np.roll(ys, -1)
+    keep = x0 != x1
+    x0, y0, x1, y1 = x0[keep], y0[keep], x1[keep], y1[keep]
+
+    # An edge counts at the columns whose center lies in (min(x0, x1), max(x0, x1)].
+    col_start = np.maximum(_first_center_above(np.minimum(x0, x1)), c_lo)
+    col_stop = np.minimum(_first_center_above(np.maximum(x0, x1)), c_hi)
+    counts = np.maximum(col_stop - col_start, 0)
+
+    # One entry per (edge, column) pair: repeat each edge once per column and
+    # add 0, 1, 2, ... within each edge to get the column.
+    edge = np.repeat(np.arange(len(counts)), counts)
+    offset = np.arange(int(counts.sum())) - np.repeat(
+        np.cumsum(counts) - counts, counts
+    )
+    col = col_start[edge] + offset
+
+    # Where the edge crosses the column center. It toggles every row whose
+    # center is strictly below the crossing. A row of r_hi lands in the spare
+    # row of the parity array and toggles nothing.
+    cx = col + 0.5
+    yc = y0[edge] + (cx - x0[edge]) * (y1[edge] - y0[edge]) / (x1[edge] - x0[edge])
+    row = np.clip(_first_center_above(yc), r_lo, r_hi)
+
+    box_width = c_hi - c_lo
+    parity_shape = (r_hi - r_lo + 1, box_width)
+    parity = np.bincount(
+        (row - r_lo) * box_width + (col - c_lo),
+        minlength=parity_shape[0] * parity_shape[1],
+    ).reshape(parity_shape)
+    inside = np.cumsum(parity, axis=0)[:-1] % 2 == 1
+    out[r_lo:r_hi, c_lo:c_hi] |= inside
+
+
 def mask_to_binary_mask_segmentation(
     binary_mask: NDArray[np.uint8],
 ) -> BinaryMaskSegmentation:
