@@ -392,19 +392,25 @@ def _fill_part(out: NDArray[np.bool_], points: NDArray[np.float64]) -> None:
 
     # Where the edge crosses the column center. It toggles every row whose
     # center is strictly below the crossing. A row of r_hi lands in the spare
-    # row of the parity array and toggles nothing.
+    # row of the flips array and toggles nothing.
     cx = col + 0.5
     yc = y0[edge] + (cx - x0[edge]) * (y1[edge] - y0[edge]) / (x1[edge] - x0[edge])
     row = np.clip(_first_center_above(yc), r_lo, r_hi)
 
-    box_width = c_hi - c_lo
-    parity_shape = (r_hi - r_lo + 1, box_width)
-    parity = np.bincount(
+    # Count the crossings in each cell. An odd count toggles inside/outside;
+    # XOR down each column turns the toggles into the fill. Counting with
+    # bincount is faster than np.bitwise_xor.at when there are many crossings.
+    box_height, box_width = r_hi - r_lo + 1, c_hi - c_lo
+    counts = np.bincount(
         (row - r_lo) * box_width + (col - c_lo),
-        minlength=parity_shape[0] * parity_shape[1],
-    ).reshape(parity_shape)
-    inside = np.cumsum(parity, axis=0)[:-1] % 2 == 1
-    out[r_lo:r_hi, c_lo:c_hi] |= inside
+        minlength=box_height * box_width,
+    )
+    # The cast wraps modulo 256, which keeps the parity, and avoids a second
+    # int64 array.
+    flips = counts.astype(np.uint8).reshape(box_height, box_width)
+    flips &= 1
+    np.bitwise_xor.accumulate(flips, axis=0, out=flips)
+    out[r_lo:r_hi, c_lo:c_hi] |= flips[:-1].view(bool)
 
 
 def mask_to_binary_mask_segmentation(
