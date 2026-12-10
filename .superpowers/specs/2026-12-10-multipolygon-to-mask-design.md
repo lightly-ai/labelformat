@@ -12,7 +12,8 @@ must give nearly the same pixels as pycocotools.
 Labelformat rasterizes polygons with PIL, in the Pascal VOC semantic writer. PIL also fills
 every pixel the edge touches, so its masks are too large, most of all on small objects.
 pycocotools fills only pixels whose center is inside. We add a public `multipolygon_to_mask`
-that uses the same rule, and the writer calls it.
+that, like pycocotools, fills only pixels whose center is inside the polygon (up to rounding,
+see Known difference), and the writer calls it.
 
 The new rule exposes two bugs in `mask_to_multipolygon`, which PIL hides today: a conversion from
 maskpair to Pascal VOC writes empty or shrunk masks. PR 1 fixes them first.
@@ -42,8 +43,8 @@ maskpair to Pascal VOC writes empty or shrunk masks. PR 1 fixes them first.
 ## Anti-goals
 
 - Code that a reader can understand only with the pycocotools C source. The rule must read as geometry.
-- Work per polygon that grows with image width times edges (the parent design rejected a
-  version that checked all columns for every edge).
+- Work per polygon that grows with the image size rather than the polygon's size (the parent
+  design rejected a version that checked all image columns for every edge).
 
 ## Constraints
 
