@@ -258,9 +258,14 @@ def mask_to_multipolygon(
     """Trace the outline of a mask and return it as a single-part polygon.
 
     Only the 8-connected component that holds the topmost-leftmost pixel is
-    traced. Holes are dropped. Vertices are pixel corners, so the polygon
+    traced. Vertices are pixel corners, so the polygon
     encloses whole pixels. If the mask has several components, split it with
     `extract_instance_masks` first.
+
+    The outline is the outer boundary, so holes are filled in the result.
+    Where pixels touch only diagonally, the outline can pass the same corner
+    twice, so the ring may touch itself (tools like shapely report such rings
+    as invalid).
     """
     outline = _trace_outline(binary_mask)
     if not outline:
