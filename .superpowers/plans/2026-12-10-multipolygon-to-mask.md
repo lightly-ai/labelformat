@@ -27,7 +27,7 @@ All expected values below were checked against a throwaway prototype of both alg
 2. **Float vertices from COCO/YOLO input** (for example `(0.3, 0.7)`, normalized YOLO scaled by width). Expected: the result depends only on centers and edges, with no rounding of vertices. The half-pixel test and the triangle test cover this. Test: `test_multipolygon_to_mask__non_integer_vertices` (Task 2).
 3. **A polygon fully outside the image, or an image with zero width or height.** Expected: an all-false mask of shape `(height, width)`, no exception. Test: `test_multipolygon_to_mask__part_fully_outside` (Task 2).
 4. **A large maskpair mask (for example 1000×1000 with one big blob).** Expected: the tracer is a Python loop over outline steps only, never over every pixel. Test: `test_mask_to_multipolygon__large_mask_round_trips` (Task 2), a 300×400 filled ellipse that must round-trip.
-5. **A mask passed as bool or with values >1 (for example 255).** Expected: any non-zero pixel counts as mask, as the current `np.nonzero` start search implies. Test: `test_mask_to_multipolygon__nonbinary_values` (Task 1).
+5. **A mask with values >1 (for example 255 from a PNG).** Expected: any non-zero pixel counts as mask, as the current `np.nonzero` start search implies. The signature stays `NDArray[np.uint8]`, and bool input is not promised. Test: `test_mask_to_multipolygon__nonbinary_values` (Task 1).
 
 ## PR Plan
 
@@ -118,7 +118,7 @@ Replace `test_simple_rectangle` and add a parametrized test. Masks are rows of 0
         ([[1, 1], [1, 1]], [(0, 0), (2, 0), (2, 2), (0, 2)]),
     ],
 )
-def test_mask_to_multipolygon__exact_outline(mask, expected) -> None:
+def test_mask_to_multipolygon__exact_outline(self, mask, expected) -> None:
     result = mask_to_multipolygon(binary_mask=np.array(mask, dtype=np.uint8))
     assert result.polygons == [[(float(x), float(y)) for x, y in expected]]
 ```
@@ -205,7 +205,7 @@ One parametrized test, `test_multipolygon_to_mask__expected_mask(polygons, width
 
 Also add:
 - `test_multipolygon_to_mask__fewer_than_3_vertices_raises`: `[[(0,0),(1,1)]]` raises `ValueError` matching `"at least 3 points"`.
-- `test_multipolygon_to_mask__part_fully_outside`: `[[(10,10),(12,10),(12,12)]]` in 4×3 gives all false. Also `width=0, height=0` gives shape `(0, 0)`.
+- `test_multipolygon_to_mask__part_fully_outside`: `[[(10,10),(12,10),(12,12)]]` in 4×3 gives all false. Also the rectangle `[[(1,1),(4,1),(4,3),(1,3)]]` gives an empty mask of shape `(0, 0)` for `width=0, height=0`, `(3, 0)` for `width=0, height=3` and `(0, 4)` for `width=4, height=0`.
 - `test_multipolygon_to_mask__huge_polygon_outside_image`: `[[(-1e4,-1e4),(1e4,-1e4),(1e4,1e4),(-1e4,1e4)]]` in 4×3 gives all true.
 - `test_multipolygon_to_mask__non_integer_vertices`: `[[(0.3,0.7),(2.6,0.7),(2.6,2.4),(0.3,2.4)]]` in 3×3. All three column centers are inside (0.3 < 0.5, 2.5 ≤ 2.6). Only row 1 is inside: center 0.5 < 0.7 and center 2.5 > 2.4. So the rows are `000 / 111 / 000`.
 
@@ -220,7 +220,7 @@ Per part (after the `< 3` check):
 1. Edges are `(p[i], p[i+1])` with the closing edge. Drop edges with `x0 == x1`: their half-open x span is empty.
 2. Clip the part's bounding box to the image: columns `[c_lo, c_hi)`, the columns whose centers lie in the part's x range, and rows `[r_lo, r_hi)` in the same way. Skip the part if either range is empty. The parity array has shape `(r_hi - r_lo + 1, c_hi - c_lo)`, with one spare row. Measured: clipping the rows too is 1.3–2.5× faster than using all image rows, and the gain is largest on small objects.
 3. For each edge, the columns are those whose center `cx = col + 0.5` lies in `(xmin, xmax]`: `col` from `floor(xmin - 0.5) + 1` to `floor(xmax - 0.5)`, clipped to the image columns. At each such column the crossing is `yc = y0 + (cx - x0) * (y1 - y0) / (x1 - x0)`. The first toggled row is `floor(yc - 0.5) + 1` (center strictly below the crossing), clipped to `[r_lo, r_hi]`. A clipped value of `r_lo` toggles from the top of the box, which matches a crossing above it. A value of `r_hi` lands in the spare row and toggles nothing inside the box.
-4. Vectorize across edges. This is required for speed: a Python loop over edges was measured at 2–5× slower. Compute the per-edge column counts, then `np.repeat` the edge data and use an arange offset per edge to build flat `(row, col)` arrays. Count them with `np.bincount(row * box_width + col, minlength=parity.size)` reshaped to the parity shape. That is faster than `np.add.at`. Work is proportional to the number of (edge, column) pairs. Put a short comment over the repeat/offset block that says what it builds.
+4. Vectorize across edges. This is required for speed: a Python loop over edges was measured at 2–5× slower. Compute the per-edge column counts, then `np.repeat` the edge data and use an arange offset per edge to build flat `(row, col)` arrays. Count them with `np.bincount((row - r_lo) * box_width + (col - c_lo), minlength=parity.size)`, reshaped to the parity shape. The indices must be local to the box: image-space indices overflow the parity array. That is faster than `np.add.at`. Work is proportional to the number of (edge, column) pairs. Put a short comment over the repeat/offset block that says what it builds.
 5. `inside = np.cumsum(parity, axis=0)[:-1] % 2 == 1`. OR it into `out[r_lo:r_hi, c_lo:c_hi]`.
 
 Docstring: the pixel-center rule, the edge tie rule (outside on left and top edges, inside on right and bottom), even-odd within a part, union across parts, and the known difference from pycocotools on sub-2 px slivers.
@@ -234,8 +234,8 @@ Expected: all PASS.
 
 These need both functions, so they live here and not in Task 1.
 - Helper `_fill_holes(mask: NDArray[np.bool_]) -> NDArray[np.bool_]`: a BFS from every border background pixel through 4-neighbor background pixels. It returns `mask | ~reached`. Use plain Python or numpy, no scipy.
-- `test_mask_to_multipolygon__round_trip`: `rng = np.random.default_rng(0)`, 200 masks of shape 12×15 with `rng.random(...) < 0.45`. For each component from `extract_instance_masks`: `multipolygon_to_mask(mask_to_multipolygon(c), width=15, height=12)` equals `_fill_holes(c != 0)`.
-- `test_mask_to_multipolygon__large_mask_round_trips`: a filled ellipse in a 300×400 mask (`((yy-150)/120)**2 + ((xx-200)/170)**2 <= 1`) round-trips exactly.
+- `test_mask_to_multipolygon__round_trip`: `rng = np.random.default_rng(0)`, 200 masks of shape 12×15 with `(rng.random(...) < 0.45).astype(np.uint8)`. For each component from `extract_instance_masks`: `multipolygon_to_mask(mask_to_multipolygon(c), width=15, height=12)` equals `_fill_holes(c != 0)`.
+- `test_mask_to_multipolygon__large_mask_round_trips`: a filled ellipse in a 300×400 mask (`(((yy-150)/120)**2 + ((xx-200)/170)**2 <= 1).astype(np.uint8)`) round-trips exactly. Both tests convert to uint8, because the functions are typed `NDArray[np.uint8]` and mypy strict rejects bool arrays.
 
 - [ ] **Step 6: Run them**
 
@@ -258,6 +258,7 @@ git commit -m "Add multipolygon_to_mask with the pixel-center rule"
 
 **Interfaces:**
 - Consumes: `multipolygon_to_mask(multipolygon, width, height) -> NDArray[np.bool_]`. The caller already does `binary_mask > 0` and a shape check, and both work on bool.
+- mypy: in `_segmentation_to_binary_mask`, the BinaryMaskSegmentation branch assigns a uint8 array to `binary_mask`, so a bool polygon branch fails `[assignment]`. Make both branches bool: `binary_mask = segmentation.get_binary_mask() > 0` for RLE, `multipolygon_to_mask(...)` for polygons. Then return `binary_mask` without the `> 0`.
 
 - [ ] **Step 1: Update the expected mask (failing test)**
 
@@ -297,7 +298,7 @@ git commit -m "Rasterize Pascal VOC polygons with multipolygon_to_mask"
 
 - [ ] **Step 6: One-off pycocotools comparison (outside the suite)**
 
-Script in the scratchpad, run with `uv run --with pycocotools python -I <script>`. Pass the repo's `src` through `PYTHONPATH`, or run it with `--project` pointed at the repo. Use a fixed seed (`default_rng(0)`) and 300 random polygons in a 64×64 image: 3–12 vertices, float coordinates in `[-4, 68]`, sorted by angle around a random center so most are simple, plus about 20% unsorted (self-crossing). For each polygon, compare `multipolygon_to_mask` with `pycocotools.mask.decode(frPyObjects([flat], 64, 64))` and compute the IoU. Treat two empty masks as IoU 1. Report the mean IoU, the count of exact matches, and the 5 worst cases (vertices and pixel counts). Also report the mean time per polygon for `multipolygon_to_mask` and for pycocotools' `frPyObjects` + `decode`, on 640×480 images. Evaluation runs this per prediction, so the speed belongs in the PR description too. Note the machine architecture (the spec: arm64 pycocotools itself differs at half-pixel ties). Put the script and output in PR 2's description. Do not commit them.
+Script in the scratchpad, run with `uv run --project /Users/michal/repos/labelformat --with pycocotools python -I <script>`. Do not use `PYTHONPATH`, because `-I` ignores it. The script prints `labelformat.mask_utils.__file__` first, to show that it uses the branch's code. Use a fixed seed (`default_rng(0)`) and 300 random polygons in a 64×64 image: 3–12 vertices, float coordinates in `[-4, 68]`, sorted by angle around a random center so most are simple, plus about 20% unsorted (self-crossing). For each polygon, compare `multipolygon_to_mask` with `pycocotools.mask.decode(frPyObjects([flat], 64, 64))` and compute the IoU. Treat two empty masks as IoU 1. Report the mean IoU, the count of exact matches, and the 5 worst cases (vertices and pixel counts). Also report the mean time per polygon for `multipolygon_to_mask` and for pycocotools' `frPyObjects` + `decode`, on 640×480 images. Evaluation runs this per prediction, so the speed belongs in the PR description too. Note the machine architecture (the spec: arm64 pycocotools itself differs at half-pixel ties). Put the script and output in PR 2's description. Do not commit them.
 
 Then push and open PR 2 (draft, base `michal-stu-363-pixel-edge-tracer`). The description states that Pascal VOC polygon masks shrink by about one border pixel.
 
