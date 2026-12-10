@@ -209,8 +209,8 @@ def _rdp(points: NDArray[np.float32], epsilon: float) -> NDArray[np.float32]:
 
 # Walk directions: east, south, west, north, as (dx, dy). Left of d is (d - 1) % 4.
 _STEPS = [(1, 0), (0, 1), (-1, 0), (0, -1)]
-# Per direction, the offsets of the pixels just ahead of a corner (x, y):
-# (ahead-left, ahead-right).
+# For each direction, these are the offsets from a corner (x, y) to the two
+# pixels just ahead of it, as (ahead-left, ahead-right).
 _AHEAD = [
     ((0, -1), (0, 0)),
     ((0, 0), (-1, 0)),
@@ -225,14 +225,15 @@ def _trace_outline(binary_mask: NDArray[np.uint8]) -> List[Tuple[int, int]]:
     Returns the pixel corners (x, y) where the walk changes direction, in
     clockwise order on screen. The start corner is first and not repeated.
     """
-    ys, xs = np.nonzero(binary_mask)
-    if len(xs) == 0:
+    occupied_rows = np.any(binary_mask, axis=1)
+    if not occupied_rows.any():
         return []
-    start_idx = int(np.lexsort((xs, ys))[0])
-    start = (int(xs[start_idx]), int(ys[start_idx]))
+    start_y = int(occupied_rows.argmax())
+    start_x = int((binary_mask[start_y] != 0).argmax())
+    start = (start_x, start_y)
 
     # Pixels outside the image are background. Pixel (x, y) is padded[y + 1, x + 1].
-    padded = np.pad(binary_mask != 0, 1)
+    padded = np.pad(binary_mask != 0, pad_width=1)
 
     def is_mask(x: int, y: int) -> bool:
         return bool(padded[y + 1, x + 1])
@@ -268,6 +269,16 @@ def mask_to_multipolygon(
     Where pixels touch only diagonally, the outline can pass the same corner
     twice, so the ring may touch itself (tools like shapely report such rings
     as invalid).
+
+    Args:
+        binary_mask: Mask of shape (height, width). Any non-zero pixel is
+            part of the mask.
+        approx_epsilon: Tolerance for Ramer-Douglas-Peucker simplification,
+            as a fraction of the outline perimeter. 0.0 keeps every corner.
+
+    Returns:
+        A MultiPolygon with one part of (x, y) pixel corners, or no parts if
+        the mask is empty.
     """
     outline = _trace_outline(binary_mask)
     if not outline:
@@ -278,7 +289,7 @@ def mask_to_multipolygon(
     if approx_epsilon > 0.0:
         diffs = np.diff(np.vstack([pts, pts[:1]]), axis=0)
         per = float(np.sqrt((diffs**2).sum(axis=1)).sum())
-        simplified = _rdp(pts, epsilon=approx_epsilon * max(per, 1.0))
+        simplified = _rdp(points=pts, epsilon=approx_epsilon * max(per, 1.0))
         # Too few points would not be a valid polygon, so keep the full outline.
         if len(simplified) >= 3:
             pts = simplified
