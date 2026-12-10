@@ -205,87 +205,76 @@ def _rdp(points: NDArray[np.float32], epsilon: float) -> NDArray[np.float32]:
     return _rec(points)
 
 
-def _find_boundary_pixels(binary_mask: NDArray[np.uint8]) -> NDArray[np.uint8]:
-    m: NDArray[np.uint8] = binary_mask.astype(np.uint8)
-    p = np.pad(m, 1, mode="constant", constant_values=0)
-    c = p[1:-1, 1:-1]
-    up = p[:-2, 1:-1]
-    down = p[2:, 1:-1]
-    left = p[1:-1, :-2]
-    right = p[1:-1, 2:]
-    boundary = (c == 1) & ((up == 0) | (down == 0) | (left == 0) | (right == 0))
-    result: NDArray[np.uint8] = boundary.astype(np.uint8)
-    return result
+# Walk directions: east, south, west, north, as (dx, dy). Left of d is (d - 1) % 4.
+_STEPS = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+# Per direction, the offsets of the pixels just ahead of a corner (x, y):
+# (ahead-left, ahead-right).
+_AHEAD = [
+    ((0, -1), (0, 0)),
+    ((0, 0), (-1, 0)),
+    ((-1, 0), (-1, -1)),
+    ((-1, -1), (0, -1)),
+]
 
 
-def _trace_outer_contour(binary_mask: NDArray[np.uint8]) -> List[Tuple[float, float]]:
-    h, w = binary_mask.shape
-    if binary_mask.sum() == 0:
-        return []
+def _trace_outline(binary_mask: NDArray[np.uint8]) -> List[Tuple[int, int]]:
+    """Walk the outer outline of the component of the topmost-leftmost pixel.
 
-    boundary = _find_boundary_pixels(binary_mask)
-    ys, xs = np.nonzero(boundary)
+    Returns the pixel corners (x, y) where the walk changes direction, in
+    clockwise order on screen. The start corner is first and not repeated.
+    """
+    ys, xs = np.nonzero(binary_mask)
     if len(xs) == 0:
         return []
-
     start_idx = int(np.lexsort((xs, ys))[0])
-    sy, sx = int(ys[start_idx]), int(xs[start_idx])
+    start = (int(xs[start_idx]), int(ys[start_idx]))
 
-    dirs = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)]
+    # Pixels outside the image are background. Pixel (x, y) is padded[y + 1, x + 1].
+    padded = np.pad(binary_mask != 0, 1)
 
-    def is_boundary(y: int, x: int) -> bool:
-        return bool(0 <= y < h and 0 <= x < w and boundary[y, x] == 1)
+    def is_mask(x: int, y: int) -> bool:
+        return bool(padded[y + 1, x + 1])
 
-    contour: List[Tuple[float, float]] = []
-    y, x = sy, sx
-    prev_dir = 6
-    visited_first = False
-
-    max_steps = int(10 * boundary.sum()) + 10
-    steps = 0
-
-    while steps < max_steps:
-        contour.append((float(x), float(y)))
-        steps += 1
-
-        found_next = False
-        for k in range(8):
-            di = (prev_dir + 1 + k) % 8
-            dy, dx = dirs[di]
-            ny, nx = y + dy, x + dx
-            if is_boundary(ny, nx):
-                y, x = ny, nx
-                prev_dir = (di + 4) % 8
-                found_next = True
-                break
-
-        if not found_next:
-            break
-        if y == sy and x == sx:
-            if visited_first:
-                break
-            visited_first = True
-
-    return contour
+    outline = [start]
+    x, y = start
+    d = 0  # The mask is on the right, so the start corner is entered heading east.
+    while True:
+        x, y = x + _STEPS[d][0], y + _STEPS[d][1]
+        if (x, y) == start:
+            return outline
+        (lx, ly), (rx, ry) = _AHEAD[d]
+        if is_mask(x + lx, y + ly):
+            d = (d - 1) % 4
+        elif is_mask(x + rx, y + ry):
+            continue
+        else:
+            d = (d + 1) % 4
+        outline.append((x, y))
 
 
 def mask_to_multipolygon(
     binary_mask: NDArray[np.uint8], approx_epsilon: float = 0.0
 ) -> MultiPolygon:
-    """Trace the outer contour of a single instance mask and return a polygon.
+    """Trace the outline of a mask and return it as a single-part polygon.
 
-    If you need holes, use RLE based segmentation instead.
+    Only the 8-connected component that holds the topmost-leftmost pixel is
+    traced. Holes are dropped. Vertices are pixel corners, so the polygon
+    encloses whole pixels. If the mask has several components, split it with
+    `extract_instance_masks` first.
     """
-    contour = _trace_outer_contour(binary_mask)
-    if len(contour) < 3:
+    outline = _trace_outline(binary_mask)
+    if not outline:
         return MultiPolygon(polygons=[])
 
-    pts: NDArray[np.float32] = np.array(contour, dtype=np.float32)
+    pts: NDArray[np.float32] = np.array(outline, dtype=np.float32)
 
-    if approx_epsilon > 0.0 and len(pts) >= 3:
+    if approx_epsilon > 0.0:
         diffs = np.diff(np.vstack([pts, pts[:1]]), axis=0)
         per = float(np.sqrt((diffs**2).sum(axis=1)).sum())
-        pts = _rdp(pts, epsilon=approx_epsilon * max(per, 1.0))
+        simplified = _rdp(pts, epsilon=approx_epsilon * max(per, 1.0))
+        # Too few points would not be a valid polygon, so keep the full outline.
+        if len(simplified) >= 3:
+            pts = simplified
 
     polygon_points = [(float(x), float(y)) for x, y in pts]
     return MultiPolygon(polygons=[polygon_points])
