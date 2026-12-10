@@ -20,10 +20,10 @@ import numpy as np
 from fsspec.core import url_to_fs
 from numpy.typing import NDArray
 from PIL import Image as PILImage
-from PIL import ImageDraw
 
 from labelformat import utils
 from labelformat.cli.registry import Task, cli_register
+from labelformat.mask_utils import multipolygon_to_mask
 from labelformat.model.binary_mask_segmentation import BinaryMaskSegmentation
 from labelformat.model.category import Category
 from labelformat.model.image import Image
@@ -296,9 +296,9 @@ def _segmentation_to_binary_mask(
     segmentation: BinaryMaskSegmentation | MultiPolygon, image: Image
 ) -> NDArray[np.bool_]:
     if isinstance(segmentation, BinaryMaskSegmentation):
-        binary_mask = segmentation.get_binary_mask().astype(np.uint8, copy=False)
+        binary_mask = segmentation.get_binary_mask() > 0
     elif isinstance(segmentation, MultiPolygon):
-        binary_mask = _multipolygon_to_binary_mask(
+        binary_mask = multipolygon_to_mask(
             multipolygon=segmentation,
             width=image.width,
             height=image.height,
@@ -312,21 +312,7 @@ def _segmentation_to_binary_mask(
             f"Segmentation mask shape must match image dimensions for "
             f"'{image.filename}': got {binary_mask.shape}, expected {expected_shape}."
         )
-    return binary_mask > 0
-
-
-def _multipolygon_to_binary_mask(
-    multipolygon: MultiPolygon, width: int, height: int
-) -> NDArray[np.uint8]:
-    mask_img = PILImage.new(mode="L", size=(width, height), color=0)
-    draw = ImageDraw.Draw(mask_img)
-    for polygon in multipolygon.polygons:
-        if len(polygon) < 3:
-            raise ValueError(
-                f"Polygon must contain at least 3 points, got {len(polygon)}."
-            )
-        draw.polygon(xy=polygon, fill=1, outline=1)
-    return np.asarray(mask_img, dtype=np.uint8)
+    return binary_mask
 
 
 def _pascal_voc_palette() -> list[int]:

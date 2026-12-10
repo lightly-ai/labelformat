@@ -1,5 +1,6 @@
 """Mask utilities implemented with Pillow and NumPy, without OpenCV."""
 
+import math
 from pathlib import Path
 from typing import Generator, List, Tuple, Union
 
@@ -296,6 +297,112 @@ def mask_to_multipolygon(
 
     polygon_points = [(float(x), float(y)) for x, y in pts]
     return MultiPolygon(polygons=[polygon_points])
+
+
+def multipolygon_to_mask(
+    multipolygon: MultiPolygon, width: int, height: int
+) -> NDArray[np.bool_]:
+    """Rasterize a multipolygon to a (height, width) mask.
+
+    Pixel (col, row) covers [col, col+1] x [row, row+1]. It is inside a part if
+    its center (col+0.5, row+0.5) is inside the part. A center exactly on an
+    edge is outside on a left or top edge and inside on a right or bottom edge,
+    as in pycocotools, so parts that share an edge never both claim a pixel.
+    Within a part the even-odd rule applies, and the result is the union of
+    the parts. Pixels outside the image are dropped.
+
+    Unlike pycocotools, vertices are not rounded to 1/5 px. Where an edge
+    passes within about 0.1 px of a pixel center the two can disagree, so an
+    object under about 2 px wide can get no pixels here and some in COCO.
+
+    Raises:
+        ValueError: If a part has fewer than 3 vertices, or a vertex is NaN,
+            infinite or larger than 1e9 in absolute value.
+    """
+    out: NDArray[np.bool_] = np.zeros((height, width), dtype=bool)
+    for polygon in multipolygon.polygons:
+        if len(polygon) < 3:
+            raise ValueError(
+                f"Polygon must contain at least 3 points, got {len(polygon)}."
+            )
+        points = np.array(polygon, dtype=np.float64)
+        # NaN fails this comparison too.
+        if not (np.abs(points) <= _VERTEX_LIMIT).all():
+            raise ValueError(
+                "Polygon vertices must be finite and at most 1e9 in absolute value."
+            )
+        _fill_part(out=out, points=points)
+    return out
+
+
+# Larger than any image size. Below it, float64 keeps edge crossings accurate
+# to about 1e-7 px, and every coordinate fits in int64. Far larger vertices
+# lose the pixel center when the crossing is computed.
+_VERTEX_LIMIT = 1e9
+
+
+def _first_center_above(v: NDArray[np.float64]) -> NDArray[np.int64]:
+    """Return the index of the first pixel whose center is greater than v."""
+    index: NDArray[np.int64] = np.floor(v - 0.5).astype(np.int64) + 1
+    return index
+
+
+def _center_range(lo: float, hi: float, size: int) -> Tuple[int, int]:
+    """Return [start, stop) of the pixels whose centers lie in (lo, hi], clipped."""
+    start = math.floor(lo - 0.5) + 1
+    stop = math.floor(hi - 0.5) + 1
+    return min(max(start, 0), size), min(max(stop, 0), size)
+
+
+def _fill_part(out: NDArray[np.bool_], points: NDArray[np.float64]) -> None:
+    """OR the pixels whose centers are inside one part into out."""
+    height, width = out.shape
+    xs, ys = points[:, 0], points[:, 1]
+    # The part's bounding box in pixels, clipped to the image.
+    c_lo, c_hi = _center_range(lo=xs.min(), hi=xs.max(), size=width)
+    r_lo, r_hi = _center_range(lo=ys.min(), hi=ys.max(), size=height)
+    if c_lo >= c_hi or r_lo >= r_hi:
+        return
+
+    # Edges (p[i], p[i+1]), with the closing edge. A vertical edge covers no
+    # column center, so drop it.
+    x0, y0 = xs, ys
+    x1, y1 = np.roll(xs, -1), np.roll(ys, -1)
+    keep = x0 != x1
+    x0, y0, x1, y1 = x0[keep], y0[keep], x1[keep], y1[keep]
+    # Order each edge by x. Two parts that share an edge in opposite directions
+    # then compute the same crossing bit for bit. Parity ignores direction.
+    swap = x0 > x1
+    x0, x1 = np.where(swap, x1, x0), np.where(swap, x0, x1)
+    y0, y1 = np.where(swap, y1, y0), np.where(swap, y0, y1)
+
+    # An edge counts at the columns whose center lies in (x0, x1].
+    col_start = np.maximum(_first_center_above(x0), c_lo)
+    col_stop = np.minimum(_first_center_above(x1), c_hi)
+    counts = np.maximum(col_stop - col_start, 0)
+
+    # One entry per (edge, column) pair: repeat each edge once per column and
+    # add 0, 1, 2, ... within each edge to get the column.
+    edge = np.repeat(np.arange(len(counts)), counts)
+    offset = np.arange(int(counts.sum())) - np.repeat(
+        np.cumsum(counts) - counts, counts
+    )
+    col = col_start[edge] + offset
+
+    # Where the edge crosses the column center. It toggles every row whose
+    # center is strictly below the crossing. A row of r_hi lands in the spare
+    # row of the flips array and toggles nothing.
+    cx = col + 0.5
+    yc = y0[edge] + (cx - x0[edge]) * (y1[edge] - y0[edge]) / (x1[edge] - x0[edge])
+    row = np.clip(_first_center_above(yc), r_lo, r_hi)
+
+    # Each crossing toggles inside/outside. XOR down each column turns the
+    # toggles into the fill. With .at, two crossings in one cell both apply
+    # and cancel.
+    flips = np.zeros((r_hi - r_lo + 1, c_hi - c_lo), dtype=np.uint8)
+    np.bitwise_xor.at(flips, (row - r_lo, col - c_lo), 1)
+    np.bitwise_xor.accumulate(flips, axis=0, out=flips)
+    out[r_lo:r_hi, c_lo:c_hi] |= flips[:-1].view(bool)
 
 
 def mask_to_binary_mask_segmentation(

@@ -358,10 +358,10 @@ class TestPascalVOCSemanticSegmentationOutput:
         expected_mask = np.array(
             [
                 [0, 0, 0, 0, 0, 0],
-                [0, 1, 1, 1, 0, 0],
-                [0, 1, 2, 2, 2, 0],
-                [0, 1, 2, 2, 2, 0],
-                [0, 0, 2, 2, 2, 0],
+                [0, 1, 1, 0, 0, 0],
+                [0, 1, 2, 2, 0, 0],
+                [0, 0, 2, 2, 0, 0],
+                [0, 0, 0, 0, 0, 0],
             ],
             dtype=np.int_,
         )
