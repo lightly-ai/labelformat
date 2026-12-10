@@ -1,6 +1,7 @@
 """Tests for mask utilities."""
 
 import tempfile
+import warnings
 from collections import deque
 from pathlib import Path
 from typing import List, Tuple
@@ -326,6 +327,44 @@ class TestMultipolygonToMask:
             polygons=[[(-1e4, -1e4), (1e4, -1e4), (1e4, 1e4), (-1e4, 1e4)]]
         )
         result = multipolygon_to_mask(multipolygon=huge, width=4, height=3)
+        assert np.array_equal(result, np.ones((3, 4), dtype=bool))
+
+    def test_multipolygon_to_mask__shared_oblique_edge_has_no_gap(self) -> None:
+        # Both parts share the edge (1.6, 1.1)-(4.0, 7.5), traversed in opposite
+        # directions. The center (2.5, 3.5) lies exactly on it.
+        part_1 = [(4.0, 7.5), (1.6, 1.1), (34.8, -7.7)]
+        part_2 = [(1.6, 1.1), (4.0, 7.5), (-29.2, 16.3)]
+        mask_1 = multipolygon_to_mask(
+            multipolygon=MultiPolygon(polygons=[part_1]), width=8, height=8
+        )
+        mask_2 = multipolygon_to_mask(
+            multipolygon=MultiPolygon(polygons=[part_2]), width=8, height=8
+        )
+        union = multipolygon_to_mask(
+            multipolygon=MultiPolygon(polygons=[part_1, part_2]), width=8, height=8
+        )
+        # Exactly one of the two parts claims the pixel on the shared edge.
+        assert mask_1[3, 2] != mask_2[3, 2]
+        assert union[3, 2]
+        assert not (mask_1 & mask_2).any()
+        assert np.array_equal(union, mask_1 | mask_2)
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_multipolygon_to_mask__non_finite_vertex_raises(self, bad: float) -> None:
+        polygon = [(0.0, 0.0), (bad, 0.0), (2.0, 2.0)]
+        with pytest.raises(ValueError, match="finite"):
+            multipolygon_to_mask(
+                multipolygon=MultiPolygon(polygons=[polygon]), width=4, height=3
+            )
+
+    def test_multipolygon_to_mask__huge_finite_values_no_warnings(self) -> None:
+        huge = MultiPolygon(
+            polygons=[[(-1e19, -1e19), (1e19, -1e19), (1e19, 1e19), (-1e19, 1e19)]]
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with np.errstate(all="raise"):
+                result = multipolygon_to_mask(multipolygon=huge, width=4, height=3)
         assert np.array_equal(result, np.ones((3, 4), dtype=bool))
 
     def test_multipolygon_to_mask__non_integer_vertices(self) -> None:

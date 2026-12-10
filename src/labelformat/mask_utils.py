@@ -302,7 +302,8 @@ def multipolygon_to_mask(
     object under about 2 px wide can get no pixels here and some in COCO.
 
     Raises:
-        ValueError: If a part has fewer than 3 vertices.
+        ValueError: If a part has fewer than 3 vertices, or a vertex is NaN
+            or infinite.
     """
     out: NDArray[np.bool_] = np.zeros((height, width), dtype=bool)
     for polygon in multipolygon.polygons:
@@ -310,13 +311,23 @@ def multipolygon_to_mask(
             raise ValueError(
                 f"Polygon must contain at least 3 points, got {len(polygon)}."
             )
-        _fill_part(out=out, points=np.array(polygon, dtype=np.float64))
+        points = np.array(polygon, dtype=np.float64)
+        if not np.isfinite(points).all():
+            raise ValueError("Polygon vertices must be finite.")
+        _fill_part(out=out, points=points)
     return out
+
+
+# Larger than any image size, small enough for exact int64 conversion.
+_COORD_LIMIT = 2.0**50
 
 
 def _first_center_above(v: NDArray[np.float64]) -> NDArray[np.int64]:
     """Return the index of the first pixel whose center is greater than v."""
-    index: NDArray[np.int64] = np.floor(v - 0.5).astype(np.int64) + 1
+    # Clip first so huge values do not overflow the int64 cast. Any image is far
+    # smaller than the clip bound.
+    clipped = np.clip(v, -_COORD_LIMIT, _COORD_LIMIT)
+    index: NDArray[np.int64] = np.floor(clipped - 0.5).astype(np.int64) + 1
     return index
 
 
@@ -342,10 +353,15 @@ def _fill_part(out: NDArray[np.bool_], points: NDArray[np.float64]) -> None:
     x1, y1 = np.roll(xs, -1), np.roll(ys, -1)
     keep = x0 != x1
     x0, y0, x1, y1 = x0[keep], y0[keep], x1[keep], y1[keep]
+    # Order each edge by x. Two parts that share an edge in opposite directions
+    # then compute the same crossing bit for bit. Parity ignores direction.
+    swap = x0 > x1
+    x0, x1 = np.where(swap, x1, x0), np.where(swap, x0, x1)
+    y0, y1 = np.where(swap, y1, y0), np.where(swap, y0, y1)
 
-    # An edge counts at the columns whose center lies in (min(x0, x1), max(x0, x1)].
-    col_start = np.maximum(_first_center_above(np.minimum(x0, x1)), c_lo)
-    col_stop = np.minimum(_first_center_above(np.maximum(x0, x1)), c_hi)
+    # An edge counts at the columns whose center lies in (x0, x1].
+    col_start = np.maximum(_first_center_above(x0), c_lo)
+    col_stop = np.minimum(_first_center_above(x1), c_hi)
     counts = np.maximum(col_stop - col_start, 0)
 
     # One entry per (edge, column) pair: repeat each edge once per column and
