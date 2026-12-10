@@ -1,5 +1,6 @@
 """Mask utilities implemented with Pillow and NumPy, without OpenCV."""
 
+import math
 from pathlib import Path
 from typing import Generator, List, Tuple, Union
 
@@ -316,7 +317,7 @@ def multipolygon_to_mask(
 
     Raises:
         ValueError: If a part has fewer than 3 vertices, or a vertex is NaN,
-            infinite or larger than 1e100 in absolute value.
+            infinite or larger than 1e9 in absolute value.
     """
     out: NDArray[np.bool_] = np.zeros((height, width), dtype=bool)
     for polygon in multipolygon.polygons:
@@ -328,31 +329,29 @@ def multipolygon_to_mask(
         # NaN fails this comparison too.
         if not (np.abs(points) <= _VERTEX_LIMIT).all():
             raise ValueError(
-                "Polygon vertices must be finite and at most 1e100 in absolute value."
+                "Polygon vertices must be finite and at most 1e9 in absolute value."
             )
         _fill_part(out=out, points=points)
     return out
 
 
-# Larger than any image size, small enough for exact int64 conversion.
-_COORD_LIMIT = 2.0**50
-# Vertices up to this size cannot overflow the edge-crossing computation.
-_VERTEX_LIMIT = 1e100
+# Larger than any image size. Below it, float64 keeps edge crossings accurate
+# to about 1e-7 px, and every coordinate fits in int64. Far larger vertices
+# lose the pixel center when the crossing is computed.
+_VERTEX_LIMIT = 1e9
 
 
 def _first_center_above(v: NDArray[np.float64]) -> NDArray[np.int64]:
     """Return the index of the first pixel whose center is greater than v."""
-    # Clip first so huge values do not overflow the int64 cast. Any image is far
-    # smaller than the clip bound.
-    clipped = np.clip(v, -_COORD_LIMIT, _COORD_LIMIT)
-    index: NDArray[np.int64] = np.floor(clipped - 0.5).astype(np.int64) + 1
+    index: NDArray[np.int64] = np.floor(v - 0.5).astype(np.int64) + 1
     return index
 
 
 def _center_range(lo: float, hi: float, size: int) -> Tuple[int, int]:
     """Return [start, stop) of the pixels whose centers lie in (lo, hi], clipped."""
-    start, stop = np.clip(_first_center_above(np.array([lo, hi])), 0, size)
-    return int(start), int(stop)
+    start = math.floor(lo - 0.5) + 1
+    stop = math.floor(hi - 0.5) + 1
+    return min(max(start, 0), size), min(max(stop, 0), size)
 
 
 def _fill_part(out: NDArray[np.bool_], points: NDArray[np.float64]) -> None:

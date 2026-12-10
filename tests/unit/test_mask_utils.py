@@ -350,7 +350,7 @@ class TestMultipolygonToMask:
         assert np.array_equal(union, mask_1 | mask_2)
 
     @pytest.mark.parametrize(
-        "bad", [float("nan"), float("inf"), float("-inf"), 1e200, -1e200]
+        "bad", [float("nan"), float("inf"), float("-inf"), 1e10, -1e10, 1e200]
     )
     def test_multipolygon_to_mask__invalid_vertex_raises(self, bad: float) -> None:
         polygon = [(0.0, 0.0), (bad, 0.0), (2.0, 2.0)]
@@ -361,13 +361,23 @@ class TestMultipolygonToMask:
 
     def test_multipolygon_to_mask__huge_finite_values_no_warnings(self) -> None:
         huge = MultiPolygon(
-            polygons=[[(-1e19, -1e19), (1e19, -1e19), (1e19, 1e19), (-1e19, 1e19)]]
+            polygons=[[(-1e9, -1e9), (1e9, -1e9), (1e9, 1e9), (-1e9, 1e9)]]
         )
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             with np.errstate(all="raise"):
                 result = multipolygon_to_mask(multipolygon=huge, width=4, height=3)
         assert np.array_equal(result, np.ones((3, 4), dtype=bool))
+
+    def test_multipolygon_to_mask__huge_diagonal_keeps_precision(self) -> None:
+        # The diagonal edge must keep the pixel center when x0 is -1e9.
+        huge = MultiPolygon(polygons=[[(-1e9, -1e9), (1e9, 1e9), (1e9, -1e9)]])
+        result = multipolygon_to_mask(multipolygon=huge, width=4, height=3)
+        expected = np.array(
+            [[1, 1, 1, 1], [0, 1, 1, 1], [0, 0, 1, 1]],
+            dtype=bool,
+        )
+        assert np.array_equal(result, expected)
 
     def test_multipolygon_to_mask__non_integer_vertices(self) -> None:
         # Column centers 0.5, 1.5, 2.5 all lie in (0.3, 2.6]. Of the row centers,
