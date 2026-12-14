@@ -7,13 +7,29 @@ import PIL.Image
 import pytest
 import yaml
 
+from labelformat.formats.labelformat import LabelformatObjectDetectionInput
 from labelformat.formats.yolov8 import (
     YOLOv8InstanceSegmentationInput,
+    YOLOv8InstanceSegmentationOutput,
     YOLOv8ObjectDetectionInput,
+    YOLOv8ObjectDetectionOutput,
     _YOLOv8BaseInput,
 )
+from labelformat.model.bounding_box import BoundingBox
 from labelformat.model.category import Category
+from labelformat.model.image import Image
+from labelformat.model.instance_segmentation import (
+    ImageInstanceSegmentation,
+    SingleInstanceSegmentation,
+)
+from labelformat.model.multipolygon import MultiPolygon, Point
+from labelformat.model.object_detection import (
+    ImageObjectDetection,
+    SingleObjectDetection,
+)
 from labelformat.utils import ImageDimensionError
+
+from ...simple_instance_segmentation_label_input import SimpleInstanceSegmentationInput
 
 
 class YOLOv8Config(TypedDict, total=False):
@@ -391,6 +407,178 @@ def test_yolov8_instance_segmentation_input__blank_lines(tmp_path: Path) -> None
     assert [(label.image.filename, len(label.objects)) for label in labels] == [
         ("labeled.jpg", 1)
     ]
+
+
+class TestYOLOv8ObjectDetectionOutput:
+    @pytest.mark.parametrize(
+        "box, expected",
+        [
+            # Inside, as it is.
+            ((10.0, 10.0, 30.0, 20.0), [0.2, 0.3, 0.2, 0.2]),
+            # Across the left edge, across a corner, and around the image.
+            ((-10.0, 10.0, 30.0, 20.0), [0.15, 0.3, 0.3, 0.2]),
+            ((90.0, 40.0, 130.0, 70.0), [0.95, 0.9, 0.1, 0.2]),
+            ((-10.0, -10.0, 200.0, 100.0), [0.5, 0.5, 1.0, 1.0]),
+        ],
+    )
+    def test_save__clips_box_to_image(
+        self,
+        tmp_path: Path,
+        box: Tuple[float, float, float, float],
+        expected: List[float],
+    ) -> None:
+        category_id, *values = _save_box(tmp_path=tmp_path, box=box).split()
+
+        assert category_id == "0"
+        assert [float(value) for value in values] == pytest.approx(expected)
+
+    @pytest.mark.parametrize(
+        "box", [(100.0, 10.0, 130.0, 20.0), (10.0, -30.0, 20.0, -5.0)]
+    )
+    def test_save__skips_box_outside_of_image(
+        self,
+        tmp_path: Path,
+        box: Tuple[float, float, float, float],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        assert _save_box(tmp_path=tmp_path, box=box) == ""
+        assert "is outside of image 'image.jpg'" in caplog.text
+
+
+class TestYOLOv8InstanceSegmentationOutput:
+    @pytest.mark.parametrize(
+        "polygons, expected",
+        [
+            # Inside, as it is, though its edges cross and its signed area is zero.
+            (
+                [[(10.0, 10.0), (20.0, 20.0), (20.0, 10.0), (10.0, 20.0)]],
+                [(10, 10), (20, 20), (20, 10), (10, 20), (10, 10)],
+            ),
+            # Across the right edge.
+            (
+                [[(80.0, 5.0), (130.0, 5.0), (80.0, 45.0)]],
+                [(80, 5), (100, 5), (100, 29), (80, 45), (80, 5)],
+            ),
+            # Around the image.
+            (
+                [[(-10.0, -10.0), (200.0, -10.0), (200.0, 90.0), (-10.0, 90.0)]],
+                [(0, 50), (0, 0), (100, 0), (100, 50), (0, 50)],
+            ),
+            # Cut into two pieces, which stay connected along the left edge.
+            (
+                [
+                    [
+                        (-10.0, 10.0),
+                        (30.0, 10.0),
+                        (30.0, 20.0),
+                        (-5.0, 20.0),
+                        (-5.0, 30.0),
+                        (30.0, 30.0),
+                        (30.0, 40.0),
+                        (-10.0, 40.0),
+                    ]
+                ],
+                [
+                    (0, 10),
+                    (30, 10),
+                    (30, 20),
+                    (0, 20),
+                    (0, 30),
+                    (30, 30),
+                    (30, 40),
+                    (0, 40),
+                    (0, 10),
+                ],
+            ),
+            # The second part is outside.
+            (
+                [
+                    [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0)],
+                    [(110.0, 10.0), (120.0, 10.0), (120.0, 20.0)],
+                ],
+                [(10, 10), (20, 10), (20, 20), (10, 10)],
+            ),
+        ],
+    )
+    def test_save__clips_polygon_to_image(
+        self,
+        tmp_path: Path,
+        polygons: List[List[Point]],
+        expected: List[Tuple[int, int]],
+    ) -> None:
+        label = _save_polygons(tmp_path=tmp_path, polygons=polygons)
+        category_id, *values = label.split()
+
+        assert category_id == "1"
+        assert [float(value) for value in values] == pytest.approx(
+            [value for x, y in expected for value in (x / 100, y / 50)]
+        )
+
+    @pytest.mark.parametrize(
+        "polygon",
+        [
+            [(110.0, 10.0), (120.0, 10.0), (120.0, 20.0)],
+            # A band around three sides. Clipping leaves a line on the right edge.
+            [
+                (50.0, -10.0),
+                (110.0, -10.0),
+                (110.0, 60.0),
+                (50.0, 60.0),
+                (50.0, 55.0),
+                (105.0, 55.0),
+                (105.0, -5.0),
+                (50.0, -5.0),
+            ],
+        ],
+    )
+    def test_save__skips_polygon_outside_of_image(
+        self, tmp_path: Path, polygon: List[Point], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        assert _save_polygons(tmp_path=tmp_path, polygons=[polygon]) == ""
+        assert "is outside of image 'image.jpg'" in caplog.text
+
+
+class _SingleLabelInput(SimpleInstanceSegmentationInput):
+    def __init__(self, polygons: List[List[Point]]) -> None:
+        self._polygons = polygons
+
+    def get_labels(self) -> List[ImageInstanceSegmentation]:
+        return [
+            ImageInstanceSegmentation(
+                image=Image(id=0, filename="image.jpg", width=100, height=50),
+                objects=[
+                    SingleInstanceSegmentation(
+                        category=Category(id=1, name="dog"),
+                        segmentation=MultiPolygon(polygons=self._polygons),
+                    )
+                ],
+            )
+        ]
+
+
+def _save_polygons(tmp_path: Path, polygons: List[List[Point]]) -> str:
+    """Save one label of a 100x50 image and return the text of its label file."""
+    YOLOv8InstanceSegmentationOutput(
+        output_file=tmp_path / "data.yaml", output_split="train"
+    ).save(label_input=_SingleLabelInput(polygons=polygons))
+    return (tmp_path / "labels" / "image.txt").read_text()
+
+
+def _save_box(tmp_path: Path, box: Tuple[float, float, float, float]) -> str:
+    """Save one label of a 100x50 image and return the text of its label file."""
+    image = Image(id=0, filename="image.jpg", width=100, height=50)
+    category = Category(id=0, name="cat")
+    label = ImageObjectDetection(
+        image=image,
+        objects=[SingleObjectDetection(category=category, box=BoundingBox(*box))],
+    )
+    label_input = LabelformatObjectDetectionInput(
+        categories=[category], images=[image], labels=[label]
+    )
+    YOLOv8ObjectDetectionOutput(
+        output_file=tmp_path / "data.yaml", output_split="train"
+    ).save(label_input=label_input)
+    return (tmp_path / "labels" / "image.txt").read_text()
 
 
 def _make_dataset_with_background_image(tmp_path: Path, label_line: str) -> Path:
