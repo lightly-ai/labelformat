@@ -393,6 +393,24 @@ def test_yolov8_instance_segmentation_input__blank_lines(tmp_path: Path) -> None
     ]
 
 
+def test_yolov8_instance_segmentation_input__unpaired_coordinate(
+    tmp_path: Path,
+) -> None:
+    # The blank line counts, so that the number is the one an editor shows.
+    config_file = _make_dataset_with_background_image(
+        tmp_path=tmp_path,
+        label_line="0 0.1 0.1 0.5 0.1 0.5 0.5\n\n0 0.1 0.1 0.5 0.1 0.5 0.5 0.9\n",
+    )
+    label_input = YOLOv8InstanceSegmentationInput(
+        input_file=config_file, input_split="train"
+    )
+
+    with pytest.raises(
+        ValueError, match=r"\(7\) in label file .*labeled\.txt', line 3"
+    ):
+        list(label_input.get_labels())
+
+
 def _make_dataset_with_background_image(tmp_path: Path, label_line: str) -> Path:
     """Create a YOLOv8 dataset where only labeled.jpg has a label file."""
     images_dir = tmp_path / "images"

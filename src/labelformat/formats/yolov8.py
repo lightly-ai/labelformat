@@ -221,11 +221,20 @@ class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInpu
                     )
                 continue
             with label_path.open() as file:
-                label_data = [line.split() for line in file if line.strip()]
+                label_data = [
+                    (line_number, line.split())
+                    for line_number, line in enumerate(file, start=1)
+                    if line.strip()
+                ]
 
             objects = []
-            for row in label_data:
+            for line_number, row in label_data:
                 category_id, xy_points = row[0], row[1:]
+                if len(xy_points) % 2 != 0:
+                    raise ValueError(
+                        f"Polygon with an odd number of coordinates ({len(xy_points)}) "
+                        f"in label file '{label_path}', line {line_number}."
+                    )
                 xs = [float(x) * image.width for x in xy_points[::2]]
                 ys = [float(y) * image.height for y in xy_points[1::2]]
                 objects.append(
