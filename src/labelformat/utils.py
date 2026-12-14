@@ -106,8 +106,9 @@ def get_jpeg_dimensions(file_path: PathLike) -> Tuple[int, int]:
     """
     try:
         with fsspec.open(str(file_path), "rb") as img_file:
-            # Skip SOI marker
-            img_file.seek(2)
+            # Check SOI marker
+            if img_file.read(2) != b"\xff\xd8":
+                raise ImageDimensionError("Invalid JPEG format")
             while True:
                 marker = img_file.read(2)
                 if len(marker) < 2 or marker[0] != 0xFF:
@@ -116,8 +117,11 @@ def get_jpeg_dimensions(file_path: PathLike) -> Tuple[int, int]:
                 if marker[1] in JPEG_SOF_MARKERS:
                     # Skip marker length
                     img_file.seek(3, 1)
-                    h = int.from_bytes(img_file.read(2), "big")
-                    w = int.from_bytes(img_file.read(2), "big")
+                    dimensions = img_file.read(4)
+                    if len(dimensions) < 4:
+                        raise ImageDimensionError("Invalid JPEG format")
+                    h = int.from_bytes(dimensions[:2], "big")
+                    w = int.from_bytes(dimensions[2:], "big")
                     return w, h
                 # Skip to next marker
                 length = int.from_bytes(img_file.read(2), "big")

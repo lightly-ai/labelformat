@@ -82,8 +82,11 @@ def test_get_jpeg_dimensions__invalid_format() -> None:
     [
         # Only zeros, as in a file whose content was lost.
         b"\x00" * 16,
-        # Cut off after a marker.
+        # A 16x16 frame header without the start of a JPEG file.
+        b"\x00\x00\xff\xc0\x00\x11\x08\x00\x10\x00\x10",
+        # Cut off after a marker, and inside of the frame header.
         b"\xff\xd8\xff\xe0",
+        b"\xff\xd8\xff\xc0\x00\x11\x08\x00\x10",
         # Data that is not a marker, followed by the bytes of a 16x16 frame header.
         b"\xff\xd8\x00\x00\x00\x02\xff\xc0\x00\x11\x08\x00\x10\x00\x10",
     ],
