@@ -77,6 +77,25 @@ def test_get_jpeg_dimensions__invalid_format() -> None:
         get_jpeg_dimensions(yaml_file)
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        # Only zeros, as in a file whose content was lost.
+        b"\x00" * 16,
+        # Cut off after a marker.
+        b"\xff\xd8\xff\xe0",
+        # Data that is not a marker, followed by the bytes of a 16x16 frame header.
+        b"\xff\xd8\x00\x00\x00\x02\xff\xc0\x00\x11\x08\x00\x10\x00\x10",
+    ],
+)
+def test_get_jpeg_dimensions__invalid_segments(tmp_path: Path, content: bytes) -> None:
+    jpeg_path = tmp_path / "broken.jpg"
+    jpeg_path.write_bytes(content)
+
+    with pytest.raises(ImageDimensionError):
+        get_jpeg_dimensions(jpeg_path)
+
+
 def test_get_png_dimensions() -> None:
     png_path = FIXTURES_DIR / "image_file_loading/0001.png"
     width, height = get_png_dimensions(png_path)

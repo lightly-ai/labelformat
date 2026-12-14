@@ -110,10 +110,10 @@ def get_jpeg_dimensions(file_path: PathLike) -> Tuple[int, int]:
             img_file.seek(2)
             while True:
                 marker = img_file.read(2)
-                if len(marker) < 2:
+                if len(marker) < 2 or marker[0] != 0xFF:
                     raise ImageDimensionError("Invalid JPEG format")
                 # Find SOFn marker
-                if marker[0] == 0xFF and marker[1] in JPEG_SOF_MARKERS:
+                if marker[1] in JPEG_SOF_MARKERS:
                     # Skip marker length
                     img_file.seek(3, 1)
                     h = int.from_bytes(img_file.read(2), "big")
@@ -121,6 +121,10 @@ def get_jpeg_dimensions(file_path: PathLike) -> Tuple[int, int]:
                     return w, h
                 # Skip to next marker
                 length = int.from_bytes(img_file.read(2), "big")
+                # The length counts its own two bytes. A smaller value, or the end of
+                # the file, would move the position back and the loop might never end.
+                if length < 2:
+                    raise ImageDimensionError("Invalid JPEG format")
                 img_file.seek(length - 2, 1)
     except Exception as e:
         raise ImageDimensionError(f"Failed to read JPEG dimensions: {str(e)}")
