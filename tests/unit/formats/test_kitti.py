@@ -2,6 +2,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 from typing import Iterable
 
+import PIL.Image
 import pytest
 from pytest_mock import MockerFixture
 
@@ -71,6 +72,25 @@ class TestKittiObjectDetectionInput:
                 ],
             )
         ]
+
+    def test_get_labels__skips_image_without_label_file(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        (tmp_path / "images").mkdir()
+        (tmp_path / "labels").mkdir()
+        for name in ("labeled", "unlabeled"):
+            PIL.Image.new("RGB", (100, 200)).save(tmp_path / "images" / f"{name}.jpg")
+        (tmp_path / "labels" / "labeled.txt").write_text(
+            "dog -1 -1 -10 10.0 20.0 30.0 40.0 -1 -1 -1 -1000 -1000 -1000 -10\n"
+        )
+
+        label_input = KittiObjectDetectionInput(
+            input_folder=tmp_path / "labels", category_names="cat,dog,cow"
+        )
+        labels = list(label_input.get_labels())
+
+        assert [label.image.filename for label in labels] == ["labeled.jpg"]
+        assert "for image 'unlabeled.jpg' does not exist" in caplog.text
 
 
 class TestKittiObjectDetectionOutput:

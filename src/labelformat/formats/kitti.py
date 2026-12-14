@@ -73,8 +73,9 @@ class KittiObjectDetectionInput(ObjectDetectionInput):
             label_path = (self._input_folder / image.filename).with_suffix(".txt")
             if not label_path.exists():
                 logger.warning(
-                    f"Label file '{label_path}' for image '{image.filename}' does not exist."
+                    f"Label file '{label_path}' for image '{image.filename}' does not exist. Skipping this image."
                 )
+                continue
 
             objects = []
             with label_path.open() as file:
