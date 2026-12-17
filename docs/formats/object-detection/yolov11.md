@@ -25,11 +25,11 @@ The **YOLOv11 detection format** remains consistent with previous versions (v5-v
   For every image in your dataset, there exists a corresponding `.txt` file containing annotation data.
 
 - **Object Representation:**  
-  Each line in the text file represents a single object detected within the image, following the format: `<class_id> <x_center> <y_center> <width> <height>`  
+  Each line in the text file represents a single object detected within the image, following the format: `<class_id> <x_center> <y_center> <width> <height> [<confidence>]`  
     - **`<class_id>` (Integer):**   An integer representing the object's class.
     - **`<x_center>` and `<y_center>` (Float):** The normalized coordinates of the object's center relative to the image's width and    height.
     - **`<width>` and `<height>` (Float):** The normalized width and height of the bounding box encompassing the object.
-    - **`<confidence>` (Float, optional):** A 6th value after the box, between `0.0` and `1.0`. Ultralytics writes it for predictions saved with `save_conf=True`. Labelformat reads it as the confidence of the object. Ground truth files have no confidence.
+    - **`<confidence>` (Float, optional):** A 6th value after the box, between `0.0` and `1.0`. Ultralytics appends it to prediction label files when `save_txt=True` and `save_conf=True`. Labelformat reads it as the confidence of the object. Ground truth files have no confidence.
 
 - **Normalization of Values:**  
   All coordinate and size values are normalized to a range between `0.0` and `1.0`.  
