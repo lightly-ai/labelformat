@@ -223,3 +223,12 @@ def _create_coco_instance_segmentation_file(
     coco_file = tmp_path / "instances.json"
     coco_file.write_text(json.dumps(data))
     return coco_file
+
+
+def test_coco_single_instance_segmentation__is_crowd_by_position_raises() -> None:
+    with pytest.raises(TypeError):
+        COCOSingleInstanceSegmentation(
+            Category(id=0, name="cat"),
+            MultiPolygon(polygons=[[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]]),
+            True,
+        )
