@@ -2,7 +2,7 @@ import logging
 import math
 from argparse import ArgumentParser
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple, Union
 
 import yaml
 
@@ -293,14 +293,30 @@ class _YOLOv8BaseOutput:
             default="train",
             help="Split to use",
         )
+        parser.add_argument(
+            "--save-confidence",
+            action="store_true",
+            help=(
+                "Write the confidence after the box or polygon of every object. "
+                "Ultralytics can't train on label files written with it."
+            ),
+        )
 
     def __init__(
         self,
         output_file: Path,
         output_split: str,
+        save_confidence: bool = False,
     ) -> None:
         self._output_file = output_file
         self._output_split = output_split
+        self._save_confidence = save_confidence
+
+    def _confidence_suffix(self, confidence: Optional[float]) -> str:
+        """Return the confidence to write at the end of a line, or ''."""
+        if not self._save_confidence or confidence is None:
+            return ""
+        return f" {float(confidence)}"
 
 
 @cli_register(format="yolov8", task=Task.OBJECT_DETECTION)
@@ -317,6 +333,9 @@ class YOLOv8ObjectDetectionOutput(_YOLOv8BaseOutput, ObjectDetectionOutput):
         # Write label files.
         labels_dir = self._output_file.parent / "labels"
         for label in label_input.get_labels():
+            if self._save_confidence:
+                for obj in label.objects:
+                    _check_has_confidence(obj=obj, image=label.image)
             label_path = (labels_dir / label.image.filename).with_suffix(".txt")
             label_path.parent.mkdir(parents=True, exist_ok=True)
             with label_path.open("w") as file:
@@ -326,7 +345,8 @@ class YOLOv8ObjectDetectionOutput(_YOLOv8BaseOutput, ObjectDetectionOutput):
                     rcy = cy / label.image.height
                     rw = w / label.image.width
                     rh = h / label.image.height
-                    file.write(f"{obj.category.id} {rcx} {rcy} {rw} {rh}\n")
+                    confidence = self._confidence_suffix(confidence=obj.confidence)
+                    file.write(f"{obj.category.id} {rcx} {rcy} {rw} {rh}{confidence}\n")
 
 
 @cli_register(format="yolov8", task=Task.INSTANCE_SEGMENTATION)
@@ -343,6 +363,19 @@ class YOLOv8InstanceSegmentationOutput(_YOLOv8BaseOutput, InstanceSegmentationOu
         # Write label files.
         labels_dir = self._output_file.parent / "labels"
         for label in label_input.get_labels():
+            if self._save_confidence:
+                for obj in label.objects:
+                    _check_has_confidence(obj=obj, image=label.image)
+                    if (
+                        isinstance(obj.segmentation, MultiPolygon)
+                        and obj.segmentation.polygons
+                        and len(_multipolygon_to_polygon(obj.segmentation)) < 3
+                    ):
+                        raise ValueError(
+                            f"Object of category '{obj.category.name}' in image "
+                            f"'{label.image.filename}' has fewer than 3 points, "
+                            "which can't be read back with a confidence."
+                        )
             label_path = (labels_dir / label.image.filename).with_suffix(".txt")
             label_path.parent.mkdir(parents=True, exist_ok=True)
             with label_path.open("w") as file:
@@ -358,7 +391,8 @@ class YOLOv8InstanceSegmentationOutput(_YOLOv8BaseOutput, InstanceSegmentationOu
                             for x, y in polygon
                         ]
                     )
-                    file.write(f"{obj.category.id} {polygon_str}\n")
+                    confidence = self._confidence_suffix(confidence=obj.confidence)
+                    file.write(f"{obj.category.id} {polygon_str}{confidence}\n")
 
 
 def _read_label_lines(label_path: Path) -> List[Tuple[int, List[str]]]:
@@ -428,6 +462,16 @@ def _check_confidence(label_path: Path, line_number: int, confidence: float) -> 
 
 def _label_error(label_path: Path, line_number: int, reason: str) -> YOLOLabelError:
     return YOLOLabelError(f"{label_path}, line {line_number}: {reason}")
+
+
+def _check_has_confidence(
+    obj: Union[SingleObjectDetection, SingleInstanceSegmentation], image: Image
+) -> None:
+    if obj.confidence is None:
+        raise ValueError(
+            f"Object of category '{obj.category.name}' in image '{image.filename}' "
+            "has no confidence, but save_confidence is set."
+        )
 
 
 def _save_dataset_yaml(
