@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Python 3.8+: `typing.List`/`Dict`/`Tuple`/`Optional` in `yolov8.py` (it has no `from __future__ import annotations`). No `match`.
-- Never decide from a value whether it is a track ID, a confidence or a coordinate. Count values only.
+- Never decide from a value whether it is a confidence or a coordinate. Count values only.
 - Read each label file once. No state across files, no new reader flag.
 - `save_confidence: bool = False`. The CLI option is `--save-confidence`. With the default, every written line is byte-for-byte as today.
 - The confidence is written after the coordinates, formatted like the coordinates (`f"{value}"`, the plain `str(float)` the writers use today).
@@ -32,10 +32,9 @@
 ## Review Focus
 
 1. **`nan`, `inf` or `-inf` as a coordinate or confidence.** Python's `float()` accepts them. Expected: an error, because the value isn't a finite number. Test: `test_read__non_finite_value_raises` (Task 2), parametrized over a coordinate and the confidence.
-2. **A tracking export where the first lines have track ID 1.** Expected: the import fails at the first line with a track ID of 2 or more. The error names that line and says the confidence is outside 0 to 1. Test: `test_object_detection__track_id_above_one_raises` (Task 2) with lines `0 .5 .5 .2 .2 1` then `0 .5 .5 .2 .2 2`, where the error names line 2.
-3. **Blank lines before the bad line.** Expected: the line number counts blank lines, so it matches the editor. Test: `test_object_detection__line_number_counts_blank_lines` (Task 2), file `"\n0 .5 .5 .2 .2\n\n0 .5 .5\n"`, where the error names line 4.
-4. **Confidence written as `1` or `0` by another tool** (not `1.0`). Expected: read as 1.0 or 0.0. Test: a row in `test_object_detection__reads_line` (Task 2).
-5. **An object without a confidence among objects with one, when `save_confidence=True`.** Expected: an error that names the image. A placeholder would be read back as a real confidence. Test: `test_save_confidence__missing_confidence_raises` (Task 4), for both writers.
+2. **Blank lines before the bad line.** Expected: the line number counts blank lines, so it matches the editor. Test: `test_object_detection__line_number_counts_blank_lines` (Task 2), file `"\n0 .5 .5 .2 .2\n\n0 .5 .5\n"`, where the error names line 4.
+3. **Confidence written as `1` or `0` by another tool** (not `1.0`). Expected: read as 1.0 or 0.0. Test: a row in `test_object_detection__reads_line` (Task 2).
+4. **An object without a confidence among objects with one, when `save_confidence=True`.** Expected: an error that names the image. A placeholder would be read back as a real confidence. Test: `test_save_confidence__missing_confidence_raises` (Task 4), for both writers.
 
 ## PR Plan
 
@@ -147,7 +146,7 @@ Reuse `_make_dataset_with_background_image(tmp_path, label_line=...)` (the image
 | `0 0.5 0.5 0.2 0.1` | `([5.0, 10.0, 2.0, 2.0], None)` |
 | `0 0.5 0.5 0.2 0.1 0.75` | `([5.0, 10.0, 2.0, 2.0], 0.75)` |
 | `0 0.5 0.5 0.2 0.1 0` | `(..., 0.0)` |
-| `0 0.5 0.5 0.2 0.1 1` | `(..., 1.0)` (Known limits: track ID 1) |
+| `0 0.5 0.5 0.2 0.1 1` | `(..., 1.0)` |
 
 Compare boxes with `pytest.approx`.
 
@@ -166,8 +165,7 @@ Each asserts `pytest.raises(YOLOLabelError)` and that `str(error)` contains `f"{
 
 Also:
 - `test_read__non_finite_value_raises`, parametrized over `0 nan 0.5 0.2 0.1`, `0 0.5 0.5 0.2 0.1 inf`, `0 0.5 0.5 -inf 0.1`: raises, with `is not a finite number`. (Review Focus 1)
-- `test_object_detection__track_id_above_one_raises`: lines `0 .5 .5 .2 .2 1\n0 .5 .5 .2 .2 2\n`; the message contains `line 2: confidence 2.0 is outside 0 to 1`. (Review Focus 2)
-- `test_object_detection__line_number_counts_blank_lines`: `"\n0 .5 .5 .2 .2\n\n0 .5 .5\n"`; the message contains `line 4:`. (Review Focus 3)
+- `test_object_detection__line_number_counts_blank_lines`: `"\n0 .5 .5 .2 .2\n\n0 .5 .5\n"`; the message contains `line 4:`. (Review Focus 2)
 - `test_object_detection__unreadable_label_file_raises`: write `b"\xff\xfe\x00"` as the label file; raises `YOLOLabelError` with the path and `cannot read label file`.
 
 - [ ] **Step 2: Run the tests to make sure they fail**
@@ -289,7 +287,7 @@ Datasets are written to `tmp_path / "data.yaml"`; the writer puts labels in `tmp
 - `test_object_detection__round_trip_keeps_confidence`: one image, three boxes with confidences `0.0`, `1.0`, `0.4`; write with `save_confidence=True`, read back with `YOLOv8ObjectDetectionInput`; the confidences are `[0.0, 1.0, 0.4]`.
 - `test_instance_segmentation__round_trip_keeps_confidence`: same with three triangles.
 - `test_object_detection__save_confidence_writes_last_value`: the written line for a box with confidence `0.4` ends in `" 0.4\n"` and has 6 values.
-- `test_save_confidence__missing_confidence_raises`, parametrized over both writers: one object with a confidence, one with `None`; `pytest.raises(ValueError, match="image.jpg")`. (Review Focus 5)
+- `test_save_confidence__missing_confidence_raises`, parametrized over both writers: one object with a confidence, one with `None`; `pytest.raises(ValueError, match="image.jpg")`. (Review Focus 4)
 - `test_default__writes_label_file_as_today`, parametrized over both writers: objects with confidences, default flag; `label_path.read_text()` equals an exact expected string. Detection, a 100×200 image and the box `xmin=10, ymin=20, xmax=30, ymax=40` of category 1: `"1 0.2 0.15 0.2 0.1\n"`. Segmentation, the triangle `[(10, 20), (50, 20), (50, 100)]` of category 1: `"1 0.1 0.1 0.5 0.1 0.5 0.5 0.1 0.1\n"` (`_multipolygon_to_polygon` repeats the first point to close the polygon). Both strings are the exact output of the writers on `main` (checked), so the test pins today's output byte for byte.
 - `test_cli__save_confidence_option`: build an `ArgumentParser`, call `YOLOv8ObjectDetectionOutput.add_cli_arguments`, parse `["--output-file", "x.yaml", "--save-confidence"]`; `vars(args)["save_confidence"] is True`, and it is `False` without the option.
 

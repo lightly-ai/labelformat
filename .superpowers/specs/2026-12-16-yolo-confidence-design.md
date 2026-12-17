@@ -9,14 +9,13 @@ and on export, so a predictions source can't be filtered or compared by confiden
 reader drops detection lines that have a confidence, and drops the confidence from segmentation
 lines without a warning.
 
-Ultralytics writes `class <box or polygon> [confidence] [track_id]`. The confidence is written with
-`save_conf=True`. The track ID is written for objects a tracker has assigned one to, and is a whole
-number from 1 up.
+Ultralytics writes `class <box or polygon> [confidence]`, with the confidence only when
+`save_conf=True`.
 
 ## Goals
 
 - The YOLO readers keep the confidence for detection and segmentation, without the user saying
-  whether the files have one (see Known limits for the exceptions).
+  whether the files have one (see Known limits for the exception).
 - The YOLO writers can write the confidence, so an export can be imported again without losing it.
 - No prediction is dropped without an error: a line is loaded, or the import fails and names the file
   and the line.
@@ -24,15 +23,15 @@ number from 1 up.
 
 ## Non-goals
 
-- Track IDs. Lines with a track ID are not supported. Supporting them needs a YOLO reader for video
-  tracks.
+- Ultralytics tracking output: one label file per video frame, with a track ID at the end of each
+  line. It is a different format, and these readers don't read it.
 - A confidence in other formats' segmentation readers and writers, such as COCO `score`.
 
 ## Anti-goals
 
-- **Guessing what a value means.** The reader never decides from a value whether it is a track ID, a
-  confidence or a coordinate. Earlier versions of this design did, and every guess needed more rules
-  and warnings, and could still alter ground truth (a coordinate written as `1.005`).
+- **Guessing what a value means.** The reader never decides from a value whether it is a confidence
+  or a coordinate. Earlier versions of this design did, and every guess needed more rules and
+  warnings, and could still alter ground truth (a coordinate written as `1.005`).
 - **State, a flag, or reading the label files twice.** Datasets can have millions of files served from
   the cloud.
 - **A default export that Ultralytics can't train on.** Its training loader rejects a detection row
@@ -48,10 +47,7 @@ number from 1 up.
 
 **Import**
 - **An extra value is a confidence; anything else is an error (picked).** Each line is read on its own,
-  by counting values. Tracking output fails loudly.
-- **Recognize track IDs by value and ignore them.** Loads tracking output, but needs rules for what a
-  track ID looks like, warnings for the ambiguous `1`, and can mistake a coordinate above 1 for a track
-  ID. Rejected.
+  by counting values.
 - **Decide per dataset whether lines have a confidence, with an override flag.** Needs state, a flag,
   and an error that can come partway through an import. Rejected.
 
@@ -77,7 +73,7 @@ Anything else is an error that names the file and the line:
 - segmentation with no point left after the confidence,
 - a value that isn't a finite number,
 - an unknown class ID,
-- a confidence outside 0 to 1. Tracking output fails here on any track ID of 2 or more.
+- a confidence outside 0 to 1.
 
 A label file that exists but can't be read is an error too. A missing label file is handled as today
 (`include_images_without_label_file`). Today the detection reader logs and skips
@@ -97,14 +93,9 @@ option is `--save-confidence`.
 
 ### Known limits
 
-Some lines are read wrong without an error, because a line alone can't show what its values mean:
-
-- **Track ID 1 without a confidence** is read as a confidence of 1.0, for detection and segmentation.
-  A tracking export still fails as soon as any line has a track ID of 2 or more.
-- **Segmentation with a confidence and a track ID** has an even count and is read as a polygon with
-  one extra point, as today.
-- **Segmentation missing its last coordinate** has an odd count and is read as a polygon with a
-  confidence. This is the broken file #104 describes.
+A line alone can't show what its values mean, so one kind of broken line is read wrong without an
+error: **segmentation missing its last coordinate** has an odd count and is read as a polygon with a
+confidence. This is the broken file #104 describes.
 
 ### Upstream issues
 
