@@ -1,23 +1,35 @@
 from __future__ import annotations
 
+from argparse import ArgumentParser
 from pathlib import Path
-from typing import Callable, Dict, List, Tuple, TypedDict, Union
+from typing import Callable, Dict, Iterable, List, Optional, Tuple, TypedDict, Union
 
 import PIL.Image
 import pytest
 import yaml
 
 from labelformat.errors import YOLOLabelError
+from labelformat.formats.labelformat import LabelformatObjectDetectionInput
 from labelformat.formats.yolov8 import (
     YOLOv8InstanceSegmentationInput,
+    YOLOv8InstanceSegmentationOutput,
     YOLOv8ObjectDetectionInput,
+    YOLOv8ObjectDetectionOutput,
     _YOLOv8BaseInput,
 )
-from labelformat.model.bounding_box import BoundingBoxFormat
+from labelformat.model.bounding_box import BoundingBox, BoundingBoxFormat
 from labelformat.model.category import Category
-from labelformat.model.instance_segmentation import SingleInstanceSegmentation
-from labelformat.model.multipolygon import MultiPolygon
-from labelformat.model.object_detection import SingleObjectDetection
+from labelformat.model.image import Image
+from labelformat.model.instance_segmentation import (
+    ImageInstanceSegmentation,
+    InstanceSegmentationInput,
+    SingleInstanceSegmentation,
+)
+from labelformat.model.multipolygon import MultiPolygon, Point
+from labelformat.model.object_detection import (
+    ImageObjectDetection,
+    SingleObjectDetection,
+)
 from labelformat.utils import ImageDimensionError
 
 
@@ -622,3 +634,238 @@ class TestYOLOv8InstanceSegmentationInputLines:
         objects = _read_segmentations(config_file)
 
         assert [obj.confidence for obj in objects] == [None, 0.9]
+
+
+_CATEGORIES = [Category(id=0, name="cat"), Category(id=1, name="dog")]
+_IMAGE = Image(id=0, filename="image.jpg", width=100, height=200)
+_TRIANGLE: List[Point] = [(10.0, 20.0), (50.0, 20.0), (50.0, 100.0)]
+
+
+class _ListInstanceSegmentationInput(InstanceSegmentationInput):
+    def __init__(
+        self,
+        categories: List[Category],
+        images: List[Image],
+        labels: List[ImageInstanceSegmentation],
+    ) -> None:
+        self._categories = categories
+        self._images = images
+        self._labels = labels
+
+    @staticmethod
+    def add_cli_arguments(parser: ArgumentParser) -> None:
+        pass
+
+    def get_categories(self) -> Iterable[Category]:
+        return self._categories
+
+    def get_images(self) -> Iterable[Image]:
+        return self._images
+
+    def get_labels(self) -> Iterable[ImageInstanceSegmentation]:
+        return self._labels
+
+
+def _detection_input(
+    objects: List[SingleObjectDetection],
+) -> LabelformatObjectDetectionInput:
+    return LabelformatObjectDetectionInput(
+        categories=_CATEGORIES,
+        images=[_IMAGE],
+        labels=[ImageObjectDetection(image=_IMAGE, objects=objects)],
+    )
+
+
+def _segmentation_input(
+    objects: List[SingleInstanceSegmentation],
+) -> _ListInstanceSegmentationInput:
+    return _ListInstanceSegmentationInput(
+        categories=_CATEGORIES,
+        images=[_IMAGE],
+        labels=[ImageInstanceSegmentation(image=_IMAGE, objects=objects)],
+    )
+
+
+def _box(confidence: Optional[float]) -> SingleObjectDetection:
+    return SingleObjectDetection(
+        category=_CATEGORIES[1],
+        box=BoundingBox(xmin=10.0, ymin=20.0, xmax=30.0, ymax=40.0),
+        confidence=confidence,
+    )
+
+
+def _triangle(
+    confidence: Optional[float], polygon: Optional[List[Point]] = None
+) -> SingleInstanceSegmentation:
+    return SingleInstanceSegmentation(
+        category=_CATEGORIES[1],
+        segmentation=MultiPolygon(polygons=[_TRIANGLE if polygon is None else polygon]),
+        confidence=confidence,
+    )
+
+
+def _save(
+    tmp_path: Path,
+    task: str,
+    confidences: List[Optional[float]],
+    save_confidence: bool,
+) -> None:
+    if task == "detection":
+        YOLOv8ObjectDetectionOutput(
+            output_file=tmp_path / "data.yaml",
+            output_split="train",
+            save_confidence=save_confidence,
+        ).save(label_input=_detection_input([_box(c) for c in confidences]))
+    else:
+        YOLOv8InstanceSegmentationOutput(
+            output_file=tmp_path / "data.yaml",
+            output_split="train",
+            save_confidence=save_confidence,
+        ).save(label_input=_segmentation_input([_triangle(c) for c in confidences]))
+
+
+def _save_image(tmp_path: Path) -> None:
+    images_dir = tmp_path / "images"
+    images_dir.mkdir()
+    PIL.Image.new("RGB", (100, 200)).save(images_dir / "image.jpg", "JPEG")
+
+
+class TestYOLOv8OutputSaveConfidence:
+    def test_object_detection__round_trip_keeps_confidence(
+        self, tmp_path: Path
+    ) -> None:
+        _save_image(tmp_path)
+        _save(tmp_path, "detection", [0.0, 1.0, 0.4], save_confidence=True)
+
+        labels = list(
+            YOLOv8ObjectDetectionInput(
+                input_file=tmp_path / "data.yaml", input_split="train"
+            ).get_labels()
+        )
+
+        objects = labels[0].objects
+        assert [obj.confidence for obj in objects] == [0.0, 1.0, 0.4]
+        assert [obj.category for obj in objects] == [_CATEGORIES[1]] * 3
+        for obj in objects:
+            assert obj.box.to_format(BoundingBoxFormat.XYXY) == pytest.approx(
+                [10.0, 20.0, 30.0, 40.0]
+            )
+
+    def test_instance_segmentation__round_trip_keeps_confidence(
+        self, tmp_path: Path
+    ) -> None:
+        _save_image(tmp_path)
+        _save(tmp_path, "segmentation", [0.0, 1.0, 0.4], save_confidence=True)
+
+        labels = list(
+            YOLOv8InstanceSegmentationInput(
+                input_file=tmp_path / "data.yaml", input_split="train"
+            ).get_labels()
+        )
+
+        objects = labels[0].objects
+        assert [obj.confidence for obj in objects] == [0.0, 1.0, 0.4]
+        assert [obj.category for obj in objects] == [_CATEGORIES[1]] * 3
+        closed_triangle = _TRIANGLE + [_TRIANGLE[0]]
+        for obj in objects:
+            assert isinstance(obj.segmentation, MultiPolygon)
+            assert len(obj.segmentation.polygons) == 1
+            assert [c for p in obj.segmentation.polygons[0] for c in p] == (
+                pytest.approx([c for p in closed_triangle for c in p])
+            )
+
+    def test_object_detection__save_confidence_writes_last_value(
+        self, tmp_path: Path
+    ) -> None:
+        _save(tmp_path, "detection", [0.4], save_confidence=True)
+
+        line = (tmp_path / "labels" / "image.txt").read_text()
+
+        assert line.endswith(" 0.4\n")
+        assert len(line.split()) == 6
+
+    @pytest.mark.parametrize("task", ["detection", "segmentation"])
+    def test_save_confidence__missing_confidence_raises(
+        self, tmp_path: Path, task: str
+    ) -> None:
+        with pytest.raises(ValueError, match="image.jpg"):
+            _save(tmp_path, task, [0.5, None], save_confidence=True)
+
+    @pytest.mark.parametrize("task", ["detection", "segmentation"])
+    def test_save_confidence__error_keeps_existing_label_file(
+        self, tmp_path: Path, task: str
+    ) -> None:
+        label_path = tmp_path / "labels" / "image.txt"
+        label_path.parent.mkdir()
+        label_path.write_text("old\n")
+
+        with pytest.raises(ValueError):
+            _save(tmp_path, task, [0.5, None], save_confidence=True)
+
+        assert label_path.read_text() == "old\n"
+
+    def test_instance_segmentation__save_confidence_one_point_polygon_raises(
+        self, tmp_path: Path
+    ) -> None:
+        label_input = _segmentation_input([_triangle(0.5, polygon=[(10.0, 20.0)])])
+
+        with pytest.raises(ValueError, match="image.jpg.*fewer than 3 points"):
+            YOLOv8InstanceSegmentationOutput(
+                output_file=tmp_path / "data.yaml",
+                output_split="train",
+                save_confidence=True,
+            ).save(label_input=label_input)
+
+        YOLOv8InstanceSegmentationOutput(
+            output_file=tmp_path / "data.yaml", output_split="train"
+        ).save(label_input=label_input)
+        assert (tmp_path / "labels" / "image.txt").read_text() == (
+            "1 0.1 0.1 0.1 0.1\n"
+        )
+
+    def test_object_detection__save_confidence_bool_written_as_number(
+        self, tmp_path: Path
+    ) -> None:
+        label_input = _detection_input(
+            [
+                SingleObjectDetection(
+                    category=_CATEGORIES[1],
+                    box=BoundingBox(xmin=10.0, ymin=20.0, xmax=30.0, ymax=40.0),
+                    confidence=True,
+                )
+            ]
+        )
+
+        YOLOv8ObjectDetectionOutput(
+            output_file=tmp_path / "data.yaml",
+            output_split="train",
+            save_confidence=True,
+        ).save(label_input=label_input)
+
+        assert (tmp_path / "labels" / "image.txt").read_text().endswith(" 1.0\n")
+
+    @pytest.mark.parametrize(
+        "task, expected",
+        [
+            ("detection", "1 0.2 0.15 0.2 0.1\n"),
+            ("segmentation", "1 0.1 0.1 0.5 0.1 0.5 0.5 0.1 0.1\n"),
+        ],
+    )
+    def test_default__writes_label_file_as_today(
+        self, tmp_path: Path, task: str, expected: str
+    ) -> None:
+        _save(tmp_path, task, [0.4], save_confidence=False)
+
+        assert (tmp_path / "labels" / "image.txt").read_text() == expected
+
+    def test_cli__save_confidence_option(self) -> None:
+        parser = ArgumentParser()
+        YOLOv8ObjectDetectionOutput.add_cli_arguments(parser)
+
+        with_option = parser.parse_args(
+            ["--output-file", "x.yaml", "--save-confidence"]
+        )
+        without_option = parser.parse_args(["--output-file", "x.yaml"])
+
+        assert vars(with_option)["save_confidence"] is True
+        assert vars(without_option)["save_confidence"] is False
