@@ -208,6 +208,16 @@ class YOLOv8ObjectDetectionInput(_YOLOv8BaseInput, ObjectDetectionInput):
 @cli_register(format="yolov8", task=Task.INSTANCE_SEGMENTATION)
 class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInput):
     def get_labels(self) -> Iterable[ImageInstanceSegmentation]:
+        """Read instance segmentation annotations from YOLOv8 format.
+
+        Each .txt annotation file contains one object per line in format:
+        <category_id> <x1> <y1> <x2> <y2> ... [<confidence>]
+        where coordinates are normalized to [0,1] range. An odd number of
+        values after the class ID means the last one is the confidence.
+
+        Raises:
+            YOLOLabelError: If a label file can't be read or has a malformed line.
+        """
         category_id_to_category = {
             category.id: category for category in self.get_categories()
         }
@@ -222,22 +232,44 @@ class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInpu
                         f"Label file '{label_path}' for image '{image.filename}' does not exist. Skipping this image."
                     )
                 continue
-            with label_path.open() as file:
-                label_data = [line.split() for line in file if line.strip()]
-
             objects = []
-            for row in label_data:
-                category_id, xy_points = row[0], row[1:]
-                xs = [float(x) * image.width for x in xy_points[::2]]
-                ys = [float(y) * image.height for y in xy_points[1::2]]
+            for line_number, values in _read_label_lines(label_path=label_path):
+                category, numbers = _parse_label_line(
+                    label_path=label_path,
+                    line_number=line_number,
+                    values=values,
+                    category_id_to_category=category_id_to_category,
+                )
+                confidence = None
+                if len(numbers) % 2 == 1:
+                    confidence = _check_confidence(
+                        label_path=label_path,
+                        line_number=line_number,
+                        confidence=numbers.pop(),
+                    )
+                    if len(numbers) < 6:
+                        raise _label_error(
+                            label_path=label_path,
+                            line_number=line_number,
+                            reason="fewer than 3 points after the confidence",
+                        )
+                elif not numbers:
+                    raise _label_error(
+                        label_path=label_path,
+                        line_number=line_number,
+                        reason="no point",
+                    )
+                xs = [x * image.width for x in numbers[::2]]
+                ys = [y * image.height for y in numbers[1::2]]
                 objects.append(
                     SingleInstanceSegmentation(
-                        category=category_id_to_category[int(category_id)],
+                        category=category,
                         segmentation=MultiPolygon(
                             polygons=[
                                 list(zip(xs, ys)),
                             ],
                         ),
+                        confidence=confidence,
                     )
                 )
             yield ImageInstanceSegmentation(
