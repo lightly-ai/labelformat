@@ -94,8 +94,9 @@ option is `--save-confidence`.
 - `True`: the confidence is written after the coordinates on every line, as a float formatted like
   the coordinates. An object without a confidence is an error, because a placeholder would be read back
   as a real confidence. So is a polygon written with fewer than 3 points, because the reader rejects
-  it with a confidence. All objects of an image are checked before its label file is opened, so an error never
-  leaves a half-written file.
+  it with a confidence. All objects of an image are checked before its label file is opened, so an
+  error never leaves a half-written label file. Label files written before the error stay, as with
+  today's errors.
 
 ### Known limits
 
