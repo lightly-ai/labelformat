@@ -13,10 +13,11 @@ The **YOLOv9 detection format** remains consistent with previous versions (v5-v8
   For every image in your dataset, there exists a corresponding `.txt` file containing annotation data.
 
 - **Object Representation:**  
-  Each line in the text file represents a single object detected within the image, following the format: `<class_id> <x_center> <y_center> <width> <height>`  
+  Each line in the text file represents a single object detected within the image, following the format: `<class_id> <x_center> <y_center> <width> <height> [<confidence>]`  
     - **`<class_id>` (Integer):**   An integer representing the object's class.
     - **`<x_center>` and `<y_center>` (Float):** The normalized coordinates of the object's center relative to the image's width and    height.
     - **`<width>` and `<height>` (Float):** The normalized width and height of the bounding box encompassing the object.
+    - **`<confidence>` (Float, optional):** A 6th value after the box, between `0.0` and `1.0`. Ultralytics appends it to prediction label files when `save_txt=True` and `save_conf=True`. Labelformat reads it as the confidence of the object. Ground truth files have no confidence.
 
 - **Normalization of Values:**  
   All coordinate and size values are normalized to a range between `0.0` and `1.0`.  
@@ -243,22 +244,22 @@ The format implementation includes several safeguards:
 
 - **Missing Label Files:**
   - Warning is logged if a label file doesn't exist for an image
-  - Image is skipped from processing
-  
-- **File Access Issues:**
-  - Errors are logged if label files cannot be read due to permissions or other OS issues
-  - Affected images are skipped from processing
+  - Image is skipped from processing, unless `--include-images-without-label-file` is set. Then it is loaded as an image without objects.
+
+- **Unreadable Label Files:**
+  - If a label file exists but can't be read, the import fails with a `YOLOLabelError` that names the file.
 
 - **Label Format Validation:**
-  - Each line must contain exactly 5 space-separated values
-  - Invalid lines are logged as warnings and skipped
-  - All values must be convertible to appropriate types:
-    - Category ID must be a valid integer
-    - Coordinates and dimensions must be valid floats
-  - Category IDs must exist in the category mapping
+  - Each line must contain 5 space-separated values, or 6 with a confidence
+  - The class ID must be an integer that exists in the category mapping
+  - Coordinates, dimensions and the confidence must be finite numbers
+  - The confidence must be between 0 and 1
+  - A malformed line fails the import with a `YOLOLabelError` that names the file and the line number. Blank lines are counted, so the number matches the line in an editor.
 
 Example of a properly formatted label file:
 ```text
-0 0.716797 0.395833 0.216406 0.147222  # Each line must have exactly 5 space-separated values
-1 0.687500 0.379167 0.255208 0.175000  # All values must be valid numbers within [0,1] range
-``` 
+0 0.716797 0.395833 0.216406 0.147222
+1 0.687500 0.379167 0.255208 0.175000 0.87
+```
+
+The first line is a box without a confidence, the second a box with a confidence of `0.87`.
