@@ -241,6 +241,10 @@ Contents of `image1.txt`:
 1 0.500000 0.500000 0.100000 0.200000
 ```
 
+**Writing the Confidence**
+
+Add `--save-confidence` to write the confidence of each object as a 6th value after the box, for example `0 0.234375 0.416667 0.078125 0.166667 0.87`. It is off by default, because Ultralytics can't train on label files with a confidence. With the option, every object must have a confidence, or the conversion fails. Labelformat reads the confidence back, so a round trip keeps it.
+
 ## Error Handling in Labelformat
 
 The format implementation includes several safeguards:
