@@ -308,7 +308,7 @@ Expected: FAIL with `TypeError: ... unexpected keyword argument 'save_confidence
 
 - [ ] **Step 3: Implement the flag**
 
-In both `save` methods, when `self._save_confidence` is set, check every object of the image before opening its label file, so an error never leaves a half-written label file and an existing file stays as it was. Label files written before the error stay, as with today's errors. Don't check the whole dataset first: that would read `get_labels()` twice.
+In both `save` methods, when `self._save_confidence` is set, check every object of the image before opening its label file, so a confidence error leaves an existing label file as it was. The existing MultiPolygon and empty-polygon errors still run after the file is opened, as today. Label files written before an error stay. Don't check the whole dataset first: that would read `get_labels()` twice.
 - `obj.confidence is None`: raise `ValueError(f"Object of category '{obj.category.name}' in image '{label.image.filename}' has no confidence, but save_confidence is set.")`.
 - Segmentation only: the polygon from `_multipolygon_to_polygon` has fewer than 3 points (a one-point polygon, closed to two): raise `ValueError(f"Object of category '{obj.category.name}' in image '{label.image.filename}' has fewer than 3 points, which can't be read back with a confidence.")`.
 
