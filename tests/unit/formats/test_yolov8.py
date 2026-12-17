@@ -12,7 +12,10 @@ from labelformat.formats.yolov8 import (
     YOLOv8ObjectDetectionInput,
     _YOLOv8BaseInput,
 )
+from labelformat.errors import YOLOLabelError
+from labelformat.model.bounding_box import BoundingBoxFormat
 from labelformat.model.category import Category
+from labelformat.model.object_detection import SingleObjectDetection
 from labelformat.utils import ImageDimensionError
 
 
@@ -408,3 +411,115 @@ def _make_dataset_with_background_image(tmp_path: Path, label_line: str) -> Path
     with config_file.open("w") as f:
         yaml.safe_dump(config, f)
     return config_file
+
+
+def _read_detections(config_file: Path) -> List[SingleObjectDetection]:
+    """Return the objects of labeled.jpg."""
+    labels = YOLOv8ObjectDetectionInput(
+        input_file=config_file, input_split="train"
+    ).get_labels()
+    return [obj for label in labels for obj in label.objects]
+
+
+class TestYOLOv8ObjectDetectionInputLines:
+    @pytest.mark.parametrize(
+        "line, expected_box, expected_confidence",
+        [
+            ("0 0.5 0.5 0.2 0.1", [5.0, 10.0, 2.0, 2.0], None),
+            ("0 0.5 0.5 0.2 0.1 0.75", [5.0, 10.0, 2.0, 2.0], 0.75),
+            ("0 0.5 0.5 0.2 0.1 0", [5.0, 10.0, 2.0, 2.0], 0.0),
+            ("0 0.5 0.5 0.2 0.1 1", [5.0, 10.0, 2.0, 2.0], 1.0),
+        ],
+    )
+    def test_object_detection__reads_line(
+        self,
+        tmp_path: Path,
+        line: str,
+        expected_box: List[float],
+        expected_confidence: float | None,
+    ) -> None:
+        config_file = _make_dataset_with_background_image(
+            tmp_path=tmp_path, label_line=line + "\n"
+        )
+
+        objects = _read_detections(config_file)
+
+        assert len(objects) == 1
+        assert objects[0].box.to_format(
+            format=BoundingBoxFormat.CXCYWH
+        ) == pytest.approx(expected_box)
+        assert objects[0].confidence == expected_confidence
+
+    @pytest.mark.parametrize(
+        "line, reason",
+        [
+            ("0 0.5 0.5 0.2", "expected 5 or 6 values, got 4"),
+            ("0 0.5 0.5 0.2 0.1 0.9 3", "expected 5 or 6 values, got 7"),
+            ("0 0.5 abc 0.2 0.1", "'abc' is not a finite number"),
+            ("7 0.5 0.5 0.2 0.1", "unknown class ID 7"),
+            ("x 0.5 0.5 0.2 0.1", "class ID 'x' is not an integer"),
+            ("0 0.5 0.5 0.2 0.1 1.5", "confidence 1.5 is outside 0 to 1"),
+        ],
+    )
+    def test_object_detection__malformed_line_raises(
+        self, tmp_path: Path, line: str, reason: str
+    ) -> None:
+        config_file = _make_dataset_with_background_image(
+            tmp_path=tmp_path, label_line=line + "\n"
+        )
+
+        with pytest.raises(YOLOLabelError) as error:
+            _read_detections(config_file)
+
+        assert f"{tmp_path / 'labels' / 'labeled.txt'}, line 1: " in str(error.value)
+        assert reason in str(error.value)
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "0 nan 0.5 0.2 0.1",
+            "0 0.5 0.5 0.2 0.1 inf",
+            "0 0.5 0.5 -inf 0.1",
+        ],
+    )
+    def test_read__non_finite_value_raises(self, tmp_path: Path, line: str) -> None:
+        config_file = _make_dataset_with_background_image(
+            tmp_path=tmp_path, label_line=line + "\n"
+        )
+
+        with pytest.raises(YOLOLabelError, match="is not a finite number"):
+            _read_detections(config_file)
+
+    def test_object_detection__line_number_counts_blank_lines(
+        self, tmp_path: Path
+    ) -> None:
+        config_file = _make_dataset_with_background_image(
+            tmp_path=tmp_path, label_line="\n0 .5 .5 .2 .2\n\n0 .5 .5\n"
+        )
+
+        with pytest.raises(YOLOLabelError, match="line 4: "):
+            _read_detections(config_file)
+
+    def test_object_detection__mixed_lines(self, tmp_path: Path) -> None:
+        config_file = _make_dataset_with_background_image(
+            tmp_path=tmp_path, label_line="0 .5 .5 .2 .1\n0 .5 .5 .2 .1 0.75\n"
+        )
+
+        objects = _read_detections(config_file)
+
+        assert [obj.confidence for obj in objects] == [None, 0.75]
+
+    def test_object_detection__unreadable_label_file_raises(
+        self, tmp_path: Path
+    ) -> None:
+        config_file = _make_dataset_with_background_image(
+            tmp_path=tmp_path, label_line=""
+        )
+        label_path = tmp_path / "labels" / "labeled.txt"
+        label_path.write_bytes(b"\xff\xfe\x00")
+
+        with pytest.raises(YOLOLabelError) as error:
+            _read_detections(config_file)
+
+        assert str(label_path) in str(error.value)
+        assert "cannot read label file" in str(error.value)
