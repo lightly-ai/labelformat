@@ -24,7 +24,7 @@
 
 ## Decisions the spec leaves open
 
-- **Class-only segmentation line** (`0`, no coordinates): an error, like "no point left after the confidence". Today it gives an empty polygon. It is not well-formed ground truth, and an empty polygon can't be written back (`_multipolygon_to_polygon` raises on it).
+- **Class-only segmentation line** (`0`, no coordinates): an error ("no point"). Today it gives an empty polygon. It is not well-formed ground truth, and an empty polygon can't be written back (`_multipolygon_to_polygon` raises on it).
 - **Class ID**: parsed with `int()`. `0.0` or `1e0` is an error ("class ID is not an integer"). Ultralytics always writes an integer.
 - **Unreadable label file** (`OSError`, `UnicodeDecodeError`): wrapped in `YOLOLabelError("<path>: cannot read label file: <error>")` and raised `from` the original, so every label problem has one error type.
 - **Coordinates outside 0 to 1** keep loading as today. The spec does not limit them.
@@ -84,10 +84,10 @@ Branch: `michal-stu-392-yolo-read-confidence`, based on PR 0 (see PR Plan).
 
 **Files:**
 - Modify: `src/labelformat/model/instance_segmentation.py` (`SingleInstanceSegmentation`)
-- Test: `tests/unit/model/test_instance_segmentation.py` (new)
+- Test: `tests/unit/model/test_instance_segmentation.py` (new), `tests/unit/formats/test_coco.py`
 
 **Interfaces:**
-- Produces: `SingleInstanceSegmentation(category, segmentation, confidence: float | None = None)`. `__post_init__` raises `ValueError("Confidence must be between 0 and 1, but got: {confidence}")` when it is not `None` and not in `[0, 1]`, the same as `SingleObjectDetection`.
+- Produces: `SingleInstanceSegmentation(category, segmentation, confidence: float | None = None)`. `__post_init__` raises `ValueError("Confidence must be between 0 and 1, but got: {confidence}")` when it is not `None` and not in `[0, 1]`, the same as `SingleObjectDetection`. It raises `TypeError("Confidence must be a float, but got: {confidence!r}")` for a `bool`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -95,6 +95,8 @@ Mirror `tests/unit/model/test_object_detection.py::TestSingleObjectDetection`:
 - `test_confidence_valid`, parametrized over `None`, `0.0`, `1.0`: `obj.confidence == confidence`.
 - `test_confidence_out_of_bounds`, parametrized over `(confidence, expected_error)`: `(-0.1, "Confidence must be between 0 and 1, but got: -0.1")` and `(1.1, "Confidence must be between 0 and 1, but got: 1.1")`; `pytest.raises(ValueError, match=re.escape(expected_error))`.
 - `test_confidence_defaults_to_none`: built without `confidence`, `obj.confidence is None`.
+- `test_confidence_bool_raises`, parametrized over `True`, `False`: `pytest.raises(TypeError, match="Confidence must be a float")`.
+- In `tests/unit/formats/test_coco.py`: `test_coco_single_instance_segmentation__is_crowd_by_position_raises`: `COCOSingleInstanceSegmentation(category, segmentation, True)` raises `TypeError`.
 
 Use `MultiPolygon(polygons=[[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]])` as the segmentation.
 
@@ -105,7 +107,7 @@ Expected: FAIL with `TypeError: ... unexpected keyword argument 'confidence'`.
 
 - [ ] **Step 3: Add the field and `__post_init__`**
 
-The field goes last, after `segmentation`. `COCOSingleInstanceSegmentation` in `coco.py` subclasses it and adds `is_crowd: bool = False`, which has a default, so it needs no change. The COCO reader keeps passing no confidence: COCO `score` for segmentation is a non-goal.
+The field goes last, after `segmentation`. `COCOSingleInstanceSegmentation` in `coco.py` subclasses it and adds `is_crowd: bool = False`. Its positional order becomes `(category, segmentation, confidence, is_crowd)`, so a caller that passes `is_crowd` by position now sets the confidence. Every call in this repo uses keywords (`coco.py`, `tests/integration/instance_segmentation/test_inverse.py`). The `bool` check in `__post_init__` turns the positional call into a `TypeError` instead of a silent `confidence=True`. The COCO reader keeps passing no confidence: COCO `score` for segmentation is a non-goal.
 
 - [ ] **Step 4: Run the tests to make sure they pass**
 
@@ -115,7 +117,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/labelformat/model/instance_segmentation.py tests/unit/model/test_instance_segmentation.py
+git add src/labelformat/model/instance_segmentation.py tests/unit/model/test_instance_segmentation.py tests/unit/formats/test_coco.py
 git commit -m "Add confidence to SingleInstanceSegmentation"
 ```
 
@@ -166,6 +168,7 @@ Each asserts `pytest.raises(YOLOLabelError)` and that `str(error)` contains `f"{
 Also:
 - `test_read__non_finite_value_raises`, parametrized over `0 nan 0.5 0.2 0.1`, `0 0.5 0.5 0.2 0.1 inf`, `0 0.5 0.5 -inf 0.1`: raises, with `is not a finite number`. (Review Focus 1)
 - `test_object_detection__line_number_counts_blank_lines`: `"\n0 .5 .5 .2 .2\n\n0 .5 .5\n"`; the message contains `line 4:`. (Review Focus 2)
+- `test_object_detection__mixed_lines`: `"0 .5 .5 .2 .1\n0 .5 .5 .2 .1 0.75\n"`; the confidences are `[None, 0.75]`, in order. A parser that decides once per file fails it.
 - `test_object_detection__unreadable_label_file_raises`: write `b"\xff\xfe\x00"` as the label file; raises `YOLOLabelError` with the path and `cannot read label file`.
 
 - [ ] **Step 2: Run the tests to make sure they fail**
@@ -209,8 +212,7 @@ Same dataset helper (10×20 image). `test_instance_segmentation__reads_line`, pa
 | Line | Polygon | Confidence |
 |---|---|---|
 | `0 0.1 0.1 0.5 0.1 0.5 0.5` | `[(1, 2), (5, 2), (5, 10)]` | `None` |
-| `0 0.1 0.1 0.5 0.1 0.5 0.5 0.9` | same | `0.9` |
-| `0 0.1 0.1 0.5 0.1 0.5` | `[(1, 2), (5, 2)]` | `0.5` (Known limits: missing last coordinate, the #104 line) |
+| `0 0.1 0.1 0.5 0.1 0.5 0.5 0.9` | same | `0.9` (the #104 line; Known limits: missing last coordinate) |
 
 Compare polygons with `pytest.approx` on the flattened points.
 
@@ -218,7 +220,8 @@ Compare polygons with `pytest.approx` on the flattened points.
 
 | Line | Message contains |
 |---|---|
-| `0 0.9` | `no point left after the confidence` |
+| `0 0.9` | `fewer than 3 points after the confidence` |
+| `0 0.1 0.1 0.5 0.1 0.5` | `fewer than 3 points after the confidence` |
 | `0` | `no point` (see "Decisions": class-only line) |
 | `0 0.1 abc 0.5 0.1 0.5 0.5` | `'abc' is not a finite number` |
 | `7 0.1 0.1 0.5 0.1 0.5 0.5` | `unknown class ID 7` |
@@ -226,6 +229,8 @@ Compare polygons with `pytest.approx` on the flattened points.
 | `0 0.1 0.1 0.5 0.1 0.5 0.5 nan` | `is not a finite number` |
 
 Also `test_instance_segmentation__unreadable_label_file_raises`: write `b"\xff\xfe\x00"` as the label file; raises `YOLOLabelError` with the path and `cannot read label file`. This makes sure the segmentation reader uses `_read_label_lines`.
+
+Also `test_instance_segmentation__mixed_lines`: file `"0 .1 .1 .5 .1 .5 .5\n0 .1 .1 .5 .1 .5 .5 0.9\n"`; the confidences are `[None, 0.9]`, in order.
 
 Keep `test_yolov8_instance_segmentation_input__blank_lines` passing unchanged.
 
@@ -236,7 +241,7 @@ Expected: FAIL. Today the confidence is read as a half point and dropped, and th
 
 - [ ] **Step 3: Rewrite the segmentation reader**
 
-Per line: `_parse_label_line`; if the count of numbers is odd, pop the last as the confidence and `_check_confidence` it. If no numbers remain, raise `_label_error(..., "no point left after the confidence")` when a confidence was popped, else `_label_error(..., "no point")`. Then build the polygon as today and pass `confidence`.
+Per line: `_parse_label_line`; if the count of numbers is odd, pop the last as the confidence and `_check_confidence` it. When a confidence was popped and fewer than 6 numbers remain (3 points), raise `_label_error(..., "fewer than 3 points after the confidence")`. When no confidence was popped and no numbers remain, raise `_label_error(..., "no point")`. Lines without a confidence keep loading with 1 or 2 points, as today. Then build the polygon as today and pass `confidence`.
 
 - [ ] **Step 4: Run the tests to make sure they pass**
 
@@ -285,7 +290,7 @@ Branch: `michal-stu-392-yolo-save-confidence`, based on PR 1 (see PR Plan).
 Datasets are written to `tmp_path / "data.yaml"`; the writer puts labels in `tmp_path / "labels"` and the reader looks for images in `tmp_path / "images"`, so save a 100×200 `images/image.jpg` with PIL first. For segmentation, add a test-local `_ListInstanceSegmentationInput(categories, images, labels)` subclass of `InstanceSegmentationInput`.
 
 - `test_object_detection__round_trip_keeps_confidence`: one image, three boxes with confidences `0.0`, `1.0`, `0.4`; write with `save_confidence=True`, read back with `YOLOv8ObjectDetectionInput`; the confidences are `[0.0, 1.0, 0.4]`.
-- `test_instance_segmentation__round_trip_keeps_confidence`: same with three triangles.
+- `test_instance_segmentation__round_trip_keeps_confidence`: same with three triangles. Also compare categories and polygons: each read-back polygon is its triangle with the first point repeated at the end (`_multipolygon_to_polygon` closes it), with `pytest.approx`. The detection round trip compares categories and boxes the same way.
 - `test_object_detection__save_confidence_writes_last_value`: the written line for a box with confidence `0.4` ends in `" 0.4\n"` and has 6 values.
 - `test_save_confidence__missing_confidence_raises`, parametrized over both writers: one object with a confidence, one with `None`; `pytest.raises(ValueError, match="image.jpg")`. (Review Focus 4)
 - `test_default__writes_label_file_as_today`, parametrized over both writers: objects with confidences, default flag; `label_path.read_text()` equals an exact expected string. Detection, a 100×200 image and the box `xmin=10, ymin=20, xmax=30, ymax=40` of category 1: `"1 0.2 0.15 0.2 0.1\n"`. Segmentation, the triangle `[(10, 20), (50, 20), (50, 100)]` of category 1: `"1 0.1 0.1 0.5 0.1 0.5 0.5 0.1 0.1\n"` (`_multipolygon_to_polygon` repeats the first point to close the polygon). Both strings are the exact output of the writers on `main` (checked), so the test pins today's output byte for byte.

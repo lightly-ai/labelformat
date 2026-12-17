@@ -56,7 +56,9 @@ Ultralytics writes `class <box or polygon> [confidence]`, with the confidence on
 ### Model
 
 `SingleInstanceSegmentation` gets `confidence: float | None = None`, between 0 and 1 like in
-`SingleObjectDetection`.
+`SingleObjectDetection`. A `bool` is rejected. The new field comes before `is_crowd` in
+`COCOSingleInstanceSegmentation`, so a caller that passes `is_crowd` by position would otherwise set a
+confidence.
 
 ### Reader
 
@@ -70,7 +72,8 @@ Ultralytics writes `class <box or polygon> [confidence]`, with the confidence on
 Anything else is an error that names the file and the line:
 
 - detection with a count other than 5 or 6,
-- segmentation with no point left after the confidence,
+- segmentation with fewer than 3 points left after the confidence. A polygon needs 3 points. Lines
+  without a confidence are not checked, so ground truth reads as today,
 - a value that isn't a finite number,
 - an unknown class ID,
 - a confidence outside 0 to 1.
@@ -113,8 +116,9 @@ uses the released labelformat.
 
 - Every row of the reader table, and every error case, with the file and line in the message.
 - Well-formed ground truth files are read exactly as today.
+- A file that mixes lines with and without a confidence: each line is read on its own.
 - Round trip: write with `save_confidence=True`, read back, and every confidence is kept, including 0.0
-  and 1.0.
+  and 1.0. Boxes and polygons are kept too.
 - With `save_confidence=True`, an object without a confidence raises an error.
 
 ## Left to the builder
