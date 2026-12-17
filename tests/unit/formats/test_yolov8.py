@@ -823,6 +823,25 @@ class TestYOLOv8OutputSaveConfidence:
             "1 0.1 0.1 0.1 0.1\n"
         )
 
+    def test_instance_segmentation__save_confidence_one_point_polygon_keeps_existing_label_file(
+        self, tmp_path: Path
+    ) -> None:
+        label_path = tmp_path / "labels" / "image.txt"
+        label_path.parent.mkdir()
+        label_path.write_text("old\n")
+        label_input = _segmentation_input(
+            [_triangle(0.5), _triangle(0.5, polygon=[(10.0, 20.0)])]
+        )
+
+        with pytest.raises(ValueError, match="fewer than 3 points"):
+            YOLOv8InstanceSegmentationOutput(
+                output_file=tmp_path / "data.yaml",
+                output_split="train",
+                save_confidence=True,
+            ).save(label_input=label_input)
+
+        assert label_path.read_text() == "old\n"
+
     def test_object_detection__save_confidence_bool_written_as_number(
         self, tmp_path: Path
     ) -> None:
