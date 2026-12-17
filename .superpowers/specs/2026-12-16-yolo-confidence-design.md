@@ -56,7 +56,8 @@ Ultralytics writes `class <box or polygon> [confidence]`, with the confidence on
 ### Model
 
 `SingleInstanceSegmentation` gets `confidence: float | None = None`, between 0 and 1 like in
-`SingleObjectDetection`. A `bool` is rejected. The new field comes before `is_crowd` in
+`SingleObjectDetection`. Unlike there, a `bool` is rejected with an explicit check, because `True` and
+`False` pass a range check. The new field comes before `is_crowd` in
 `COCOSingleInstanceSegmentation`, so a caller that passes `is_crowd` by position would otherwise set a
 confidence.
 
@@ -90,9 +91,11 @@ The YOLO writers get `save_confidence: bool = False`, named after Ultralytics' `
 option is `--save-confidence`.
 
 - `False`: lines are written as today.
-- `True`: the confidence is written after the coordinates on every line, formatted like the
-  coordinates. An object without a confidence is an error, because a placeholder would be read back as
-  a real confidence.
+- `True`: the confidence is written after the coordinates on every line, as a float formatted like
+  the coordinates. An object without a confidence is an error, because a placeholder would be read back
+  as a real confidence. So is a polygon written with fewer than 3 points, because the reader rejects
+  it with a confidence. All objects of an image are checked before its label file is opened, so an error never
+  leaves a half-written file.
 
 ### Known limits
 
@@ -102,7 +105,7 @@ confidence. This is the broken file #104 describes.
 
 ### Upstream issues
 
-We intend to close #104 and its fix #112. An odd number of coordinates is valid Ultralytics output,
+We intend to close #104 and its fix #112. An odd number of values after the class is valid Ultralytics output,
 so the reader can't reject it, and the example line in #104 is now read as a triangle with a
 confidence of 0.9 (see Known limits).
 

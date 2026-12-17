@@ -16,8 +16,8 @@
 - Never decide from a value whether it is a confidence or a coordinate. Count values only.
 - Read each label file once. No state across files, no new reader flag.
 - `save_confidence: bool = False`. The CLI option is `--save-confidence`. With the default, every written line is byte-for-byte as today.
-- The confidence is written after the coordinates, formatted like the coordinates (`f"{value}"`, the plain `str(float)` the writers use today).
-- Errors name the file and the 1-based line number, counting blank lines, as an editor shows them.
+- The confidence is written after the coordinates, formatted like the coordinates (`f"{float(value)}"`, the plain `str(float)` the writers use today; `float()` turns a `bool` or `int` into a number the reader accepts).
+- Line errors name the file and the 1-based line number, counting blank lines, as an editor shows them. An unreadable file names only the file.
 - Error type for label problems: `YOLOLabelError(ValueError)` in `src/labelformat/errors.py`.
 - No changelog file. The PR title states the behavior change.
 - Checks before each PR: `make format`, `make static-checks`, `make test`.
@@ -260,7 +260,7 @@ git commit -m "YOLO segmentation reader: read an odd last value as confidence"
 Run: `make format && make static-checks && make test`
 Expected: all pass.
 
-Push and open a draft PR against PR 0's branch with PR 1's title from the PR Plan. The description says: YOLO readers now keep a confidence after the box or polygon; malformed YOLO detection lines and unreadable label files now fail the import instead of being skipped, naming the file and line; it closes #104 and #112 with the reason from the spec's "Upstream issues"; writing the confidence comes in PR 2.
+Push and open a draft PR against PR 0's branch with PR 1's title from the PR Plan. The description says: YOLO readers now keep a confidence after the box or polygon; malformed YOLO detection lines and unreadable label files now fail the import instead of being skipped, naming the file and line; in the YOLO segmentation reader, a class-only line (an empty polygon today) and a line with fewer than 3 points after its confidence now fail too; it closes #104 and #112 with the reason from the spec's "Upstream issues"; writing the confidence comes in PR 2.
 
 - [ ] **Step 7: Create the PR 2 branch on top**
 
@@ -293,6 +293,9 @@ Datasets are written to `tmp_path / "data.yaml"`; the writer puts labels in `tmp
 - `test_instance_segmentation__round_trip_keeps_confidence`: same with three triangles. Also compare categories and polygons: each read-back polygon is its triangle with the first point repeated at the end (`_multipolygon_to_polygon` closes it), with `pytest.approx`. The detection round trip compares categories and boxes the same way.
 - `test_object_detection__save_confidence_writes_last_value`: the written line for a box with confidence `0.4` ends in `" 0.4\n"` and has 6 values.
 - `test_save_confidence__missing_confidence_raises`, parametrized over both writers: one object with a confidence, one with `None`; `pytest.raises(ValueError, match="image.jpg")`. (Review Focus 4)
+- `test_save_confidence__error_keeps_existing_label_file`, parametrized over both writers: write `labels/image.txt` with `"old\n"` first; the first object has a confidence, the second has `None`; after the `ValueError`, the file still reads `"old\n"`.
+- `test_instance_segmentation__save_confidence_one_point_polygon_raises`: a one-point polygon with confidence `0.5`; raises `ValueError` naming the image and `fewer than 3 points`. With the default flag it is written as today.
+- `test_object_detection__save_confidence_bool_written_as_number`: a box with `confidence=True`; the line ends in `" 1.0\n"`.
 - `test_default__writes_label_file_as_today`, parametrized over both writers: objects with confidences, default flag; `label_path.read_text()` equals an exact expected string. Detection, a 100×200 image and the box `xmin=10, ymin=20, xmax=30, ymax=40` of category 1: `"1 0.2 0.15 0.2 0.1\n"`. Segmentation, the triangle `[(10, 20), (50, 20), (50, 100)]` of category 1: `"1 0.1 0.1 0.5 0.1 0.5 0.5 0.1 0.1\n"` (`_multipolygon_to_polygon` repeats the first point to close the polygon). Both strings are the exact output of the writers on `main` (checked), so the test pins today's output byte for byte.
 - `test_cli__save_confidence_option`: build an `ArgumentParser`, call `YOLOv8ObjectDetectionOutput.add_cli_arguments`, parse `["--output-file", "x.yaml", "--save-confidence"]`; `vars(args)["save_confidence"] is True`, and it is `False` without the option.
 
@@ -305,7 +308,11 @@ Expected: FAIL with `TypeError: ... unexpected keyword argument 'save_confidence
 
 - [ ] **Step 3: Implement the flag**
 
-In both `save` methods, when `self._save_confidence` is set: if `obj.confidence is None`, raise `ValueError(f"Object of category '{obj.category.name}' in image '{label.image.filename}' has no confidence, but save_confidence is set.")`; otherwise append `f" {obj.confidence}"` before the newline. With the flag off, the line is unchanged.
+In both `save` methods, when `self._save_confidence` is set, check every object of the image before opening its label file, so an error leaves an existing file as it was:
+- `obj.confidence is None`: raise `ValueError(f"Object of category '{obj.category.name}' in image '{label.image.filename}' has no confidence, but save_confidence is set.")`.
+- Segmentation only: the polygon from `_multipolygon_to_polygon` has fewer than 3 points (a one-point polygon, closed to two): raise `ValueError(f"Object of category '{obj.category.name}' in image '{label.image.filename}' has fewer than 3 points, which can't be read back with a confidence.")`.
+
+Then write each line with `f" {float(obj.confidence)}"` appended before the newline. Building the lines first and writing them in one go is fine. With the flag off, the line is unchanged and nothing new is checked.
 
 - [ ] **Step 4: Run all checks**
 
