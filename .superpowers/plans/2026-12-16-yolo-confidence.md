@@ -145,7 +145,7 @@ git commit -m "Add confidence to SingleInstanceSegmentation"
 **Interfaces:**
 - Produces: `class YOLOLabelError(ValueError)` in `labelformat.errors`, with no extra fields.
 - Produces (private, in `yolov8.py`):
-  - `_read_label_lines(label_path: Path) -> List[Tuple[int, List[str]]]`: `(line_number, line.split())` for each non-blank line, numbered from 1 over all lines. Reads the whole file inside the `try`. Wraps `OSError` and `UnicodeDecodeError` as in "Decisions".
+  - `_read_label_lines(label_path: Path) -> List[Tuple[int, List[str]]]`: `(line_number, line.split())` for each non-blank line, numbered from 1 over all lines. Opens the file with `encoding="utf-8"`, so bad UTF-8 fails the same way on every platform. Reads the whole file inside the `try`. Wraps `OSError` and `UnicodeDecodeError` as in "Decisions".
   - `_parse_label_line(label_path: Path, line_number: int, values: List[str], category_id_to_category: Dict[int, Category]) -> Tuple[Category, List[float]]`: the category and every value after the class as a finite float. The class is parsed with `int()`, as today.
   - `_check_confidence(label_path: Path, line_number: int, confidence: float) -> float`: returns it, or raises when it is outside `[0, 1]`.
   - `_label_error(label_path: Path, line_number: int, reason: str) -> YOLOLabelError`.
