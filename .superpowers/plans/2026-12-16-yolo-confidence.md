@@ -19,6 +19,7 @@
 - `on_label_error: Optional[OnLabelErrorHook] = None`, with `OnLabelErrorHook = Callable[[Path, Exception], None]`. It is an attribute set after construction, like `on_error`. It is not a constructor argument or a CLI option.
 - `save_confidence: bool = False`. The CLI option is `--save-confidence`. With the default, every written line is byte for byte as today, also for objects that have a confidence.
 - The confidence is written after the coordinates, formatted like the coordinates: `f"{float(obj.confidence)}"`, the plain `str(float)` the writers use today.
+- No message is logged once per image, object or line. Each reader and writer counts and logs one summary warning at the end, only if its count is above 0.
 - Line errors name the file and the 1-based line number, counting blank lines, as an editor shows them. An unreadable label file names only the file.
 - Error type for label problems: `YOLOLabelError(ValueError)` in `src/labelformat/errors.py`.
 - No changelog file. The PR title states the behavior change.
@@ -33,6 +34,7 @@
 - **Coordinates outside 0 to 1** keep loading as today. The spec does not limit them.
 - **Empty polygon in the writer:** the new error covers a `MultiPolygon` with no polygons (today a `ValueError` without the image) and a `MultiPolygon` where any polygon has no points (today a bare `IndexError`). It is a plain `ValueError`. As today, label files written before the error stay, and the failing image's file may be partly written.
 - **Missing-confidence warning:** counted over the whole export and logged once, after the last label file, only when `save_confidence` is set and the count is above 0.
+- **Reader summaries:** logged after the loop over images in `get_labels()`. A caller that stops reading early gets no summary, as the spec says. No test for that. The "first 5 paths" of the missing-file summary are label file paths, like today's per-image message.
 - **CLI test:** only detection can carry a confidence through the CLI. No segmentation reader in the CLI gives one (COCO `score` for segmentation is a non-goal). The CLI test reads a COCO detection JSON with `score`.
 
 ## Review Focus
@@ -41,7 +43,8 @@
 2. **Blank lines before the bad line.** Expected: the line number counts blank lines, so it matches the editor. Test: `test_read__line_number_counts_blank_lines` (Task 3), over both readers.
 3. **A bad line after good lines, with a hook.** Expected: the whole image is skipped. It is not yielded with the good objects or with no objects. Test: `test_on_label_error__skips_image` (Task 4), where the bad line is line 2.
 4. **An object without a confidence among objects with one, when `save_confidence=True`.** Expected: written without a confidence, read back as `None`, and one warning with the count. Test: `test_save_confidence__missing_confidence_written_without_one` (Task 5), for both writers.
-5. **A multipolygon where only one polygon is empty.** Expected: the new clear error, not an `IndexError`. Test: a row in `test_write__empty_polygon_raises` (Task 5).
+5. **Many images without a label file.** Expected: one warning with the count and only the first 5 paths, not one line per image. Test: `test_summary__missing_label_files` (Task 4), with 7 such images.
+6. **A multipolygon where only one polygon is empty.** Expected: the new clear error, not an `IndexError`. Test: a row in `test_write__empty_polygon_raises` (Task 5).
 
 ## PR Plan
 
@@ -50,14 +53,14 @@ Three stacked PRs. Each one is based on the PR before it and retargets to `main`
 | PR | Branch | Base | Contents | LOC added (est.) | Title (states the behavior change) |
 |----|--------|------|----------|------|-------|
 | 0 | `michal-stu-392-yolo-confidence-design` | `main` | Spec and this plan, no code | 0 | Design: confidence in YOLO detection and segmentation labels |
-| 1 | `michal-stu-392-yolo-read-confidence` | PR 0 | Tasks 1–4 | +125 | Read confidence from YOLO labels; YOLO detection reader fails on malformed lines instead of skipping them |
+| 1 | `michal-stu-392-yolo-read-confidence` | PR 0 | Tasks 1–4 | +140 | Read confidence from YOLO labels; YOLO detection reader fails on malformed lines instead of skipping them |
 | 2 | `michal-stu-392-yolo-save-confidence` | PR 1 | Task 5 | +32 | Add save_confidence to YOLO writers; clear error for empty polygons |
 
 The LOC counts cover `src/` only, docstrings and blank lines included:
 - Task 1: the field and `__post_init__`, +9.
 - Task 2: `YOLOLabelError` +4; the four helpers about +44 (`_parse_label_line` is the biggest, about 20); the detection reader body about +20, and its log-and-skip `try/except` blocks, about −45, go away; docstrings +4.
 - Task 3: the segmentation reader body, about +16 / −14.
-- Task 4: `OnLabelErrorHook` +4; the attribute +3; the `try/except` in both readers, about +7 each; docstrings +4. About +25.
+- Task 4: `OnLabelErrorHook` +4; the attribute +3; the `try/except` in both readers, about +7 each; the shared `_log_read_summary` helper about +12, and its calls and counters about +4 per reader, minus the two per-image warnings (−8); docstrings +4. About +40.
 - Task 5: the constructor and CLI option +8; the confidence and the count in both `save` methods, about +5 each; the empty-polygon check +6; the warning +6.
 
 PR 1 stands on its own: confidences are read, bad lines fail loudly or go to the hook, and the writers are unchanged. PR 2 needs PR 1 only for its round-trip tests, which read back what it writes.
@@ -274,17 +277,19 @@ git add src/labelformat/formats/yolov8.py tests/unit/formats/test_yolov8.py
 git commit -m "YOLO segmentation reader: read an odd last value as confidence"
 ```
 
-### Task 4: `on_label_error` hook
+### Task 4: `on_label_error` hook and reader log summaries
 
 **Files:**
 - Modify: `src/labelformat/utils.py` (add `OnLabelErrorHook` after `OnImageErrorHook`, with a comment like it)
-- Modify: `src/labelformat/formats/yolov8.py`: `_YOLOv8BaseInput.__init__`, both `get_labels`
-- Modify: `docs/formats/object-detection/yolov8.md`: one sentence in "Error Handling in Labelformat" on `on_label_error` for Python callers
-- Test: `tests/unit/formats/test_yolov8.py`, new class `TestYOLOv8OnLabelError`
+- Modify: `src/labelformat/formats/yolov8.py`: `_YOLOv8BaseInput.__init__`, both `get_labels`, new `_log_read_summary`
+- Modify: `docs/formats/object-detection/yolov8.md`: in "Error Handling in Labelformat", one sentence on `on_label_error` for Python callers, and that missing label files give one summary warning
+- Test: `tests/unit/formats/test_yolov8.py`, new classes `TestYOLOv8OnLabelError` and `TestYOLOv8ReadSummary`
 
 **Interfaces:**
 - Consumes: `_read_detections` (Task 2), `_read_segmentations` (Task 3), `YOLOLabelError`.
-- Produces: `OnLabelErrorHook = Callable[[Path, Exception], None]` in `labelformat.utils`. `_YOLOv8BaseInput.__init__` sets `self.on_label_error: Optional[utils.OnLabelErrorHook] = None`.
+- Produces: `OnLabelErrorHook = Callable[[Path, Exception], None]` in `labelformat.utils`. `_YOLOv8BaseInput.__init__` sets `self.on_label_error: Optional[utils.OnLabelErrorHook] = None`. Private `_log_read_summary(missing_label_paths: List[Path], missing_count: int, skipped_count: int) -> None` in `yolov8.py`; `missing_label_paths` holds at most the first 5.
+
+No existing test asserts the old per-image warning for a missing label file (checked: no `caplog` in the YOLO tests), so none needs to change.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -295,10 +300,16 @@ Add a helper `_make_dataset_with_labels(tmp_path, labels: Dict[str, Union[str, b
 - `test_on_label_error__unreadable_label_file`: labels `{"good": good, "bad": b"\xff\xfe\x00"}`; the same checks, with `"cannot read label file" in str(error)`.
 - `test_on_label_error__get_images_lists_all`: with the hook set, `get_images()` lists both `bad.jpg` and `good.jpg`, and the hook is not called.
 
+`TestYOLOv8ReadSummary`, every test parametrized over both readers and using `caplog` at `WARNING` for `labelformat.formats.yolov8`:
+- `test_summary__missing_label_files`: 7 images without a label file (`img0.jpg` … `img6.jpg`, write no `.txt`) and one good image; default `include_images_without_label_file`. Exactly one `WARNING` record. It contains `7`, the label paths of the first 5 images in the order `get_images()` gives them, and none of the other 2 paths. (Review Focus 5)
+- `test_summary__missing_label_files_included`: the same dataset with `include_images_without_label_file=True`; no `WARNING` record.
+- `test_summary__skipped_by_hook`: 3 bad label files and one good one, with a hook set. Exactly one `WARNING` record, and it contains `3`.
+- `test_summary__nothing_to_report`: only good label files; no `WARNING` record.
+
 - [ ] **Step 2: Run the tests to make sure they fail**
 
-Run: `uv run pytest tests/unit/formats/test_yolov8.py -k on_label_error -v`
-Expected: FAIL. `test_on_label_error__default_raises` passes already; the others raise `YOLOLabelError` because the hook is never called.
+Run: `uv run pytest tests/unit/formats/test_yolov8.py -k "on_label_error or summary__" -v`
+Expected: FAIL. `test_on_label_error__default_raises`, `test_summary__missing_label_files_included` and `test_summary__nothing_to_report` pass already. The hook tests raise `YOLOLabelError` because the hook is never called. `test_summary__missing_label_files` finds 7 warnings, one per image.
 
 - [ ] **Step 3: Add the hook**
 
@@ -315,7 +326,11 @@ except YOLOLabelError as error:
 yield ImageObjectDetection(image=image, objects=objects)
 ```
 
-Update both `get_labels` docstrings: with `on_label_error` set, an image with a bad label file is skipped and the hook gets the label path and the error; `get_images()` still lists it.
+In the missing-label-file branch of both `get_labels`, replace the per-image `logger.warning` with a count, and keep the label path while fewer than 5 are kept. Count the images skipped by the hook. After the loop over images, call `_log_read_summary`. It logs at most two warnings, each only if its count is above 0:
+- `f"{missing_count} images have no label file and were skipped. First {len(missing_label_paths)}: {', '.join(str(p) for p in missing_label_paths)}"`
+- `f"{skipped_count} images were skipped because of a label error. on_label_error got each error."`
+
+Update both `get_labels` docstrings: with `on_label_error` set, an image with a bad label file is skipped and the hook gets the label path and the error; `get_images()` still lists it. Images without a label file and skipped images are each reported in one warning at the end.
 
 - [ ] **Step 4: Run the tests to make sure they pass**
 
@@ -326,7 +341,7 @@ Expected: PASS.
 
 ```bash
 git add src/labelformat/utils.py src/labelformat/formats/yolov8.py docs/formats/object-detection/yolov8.md tests/unit/formats/test_yolov8.py
-git commit -m "YOLO readers: add on_label_error to skip images with bad labels"
+git commit -m "YOLO readers: add on_label_error, log one summary instead of one warning per image"
 ```
 
 - [ ] **Step 6: Run all checks and open PR 1**
@@ -334,7 +349,7 @@ git commit -m "YOLO readers: add on_label_error to skip images with bad labels"
 Run: `make format && make static-checks && make test`
 Expected: all pass.
 
-Push and open a draft PR against PR 0's branch with PR 1's title from the PR Plan. The description says: the YOLO readers now keep a confidence after the box or polygon; bad YOLO detection lines and unreadable label files now fail the import instead of being skipped, naming the file and line; a Python caller can set `on_label_error` to skip such an image instead; polygons with fewer than 3 points load as today; it closes #104 and #112 with the reason from the spec's "Upstream issues"; writing the confidence comes in PR 2.
+Push and open a draft PR against PR 0's branch with PR 1's title from the PR Plan. The description says: the YOLO readers now keep a confidence after the box or polygon; bad YOLO detection lines and unreadable label files now fail the import instead of being skipped, naming the file and line; a Python caller can set `on_label_error` to skip such an image instead; images without a label file are no longer logged one warning per image, but in one warning at the end with the count and the first 5 paths, and images skipped by the hook get one warning with the count; polygons with fewer than 3 points load as today; it closes #104 and #112 with the reason from the spec's "Upstream issues"; writing the confidence comes in PR 2.
 
 - [ ] **Step 7: Create the PR 2 branch on top**
 
@@ -367,9 +382,10 @@ Unit tests write to `tmp_path / "data.yaml"`; the writer puts labels in `tmp_pat
 - `test_instance_segmentation__round_trip_keeps_confidence`: a triangle, a 2-point polygon and a 1-point polygon, with confidences `0.0`, `1.0`, `0.4`. Each read-back polygon is its input with the first point repeated at the end (`_multipolygon_to_polygon` closes it), with `pytest.approx`. Categories and confidences match.
 - `test_object_detection__save_confidence_writes_last_value`: the line for a box with confidence `0.4` ends in `" 0.4\n"` and has 6 values.
 - `test_save_confidence__missing_confidence_written_without_one`, parametrized over both writers: two objects, one with confidence `0.4`, one with `None`, using `caplog`. The second line has no confidence (5 values for detection; an odd count for segmentation). Read back, the confidences are `[0.4, None]`. Exactly one `WARNING` record from `labelformat.formats.yolov8`, and its message contains `1`. (Review Focus 4)
+- `test_save_confidence__one_warning_for_many_missing`, parametrized over both writers: two images with 3 objects without a confidence in total. Exactly one `WARNING` record, it contains `3`, and it is logged after both label files exist.
 - `test_save_confidence__no_warning_when_all_have_confidence`, parametrized over both writers: all objects have a confidence; no `WARNING` record.
 - `test_default__writes_label_file_as_today`, parametrized over both writers and over `{}` and `{"save_confidence": False}` as extra constructor arguments. The objects have confidence `0.4`. `label_path.read_text()` equals an exact string. Detection, the box `xmin=10, ymin=20, xmax=30, ymax=40` of category 1: `"1 0.2 0.15 0.2 0.1\n"`. Segmentation, the triangle `[(10, 20), (50, 20), (50, 100)]` of category 1: `"1 0.1 0.1 0.5 0.1 0.5 0.5 0.1 0.1\n"`. Both strings are the exact output of the writers on `main`. No `WARNING` record.
-- `test_write__empty_polygon_raises`, parametrized over `save_confidence` `True`/`False` and over the segmentation `MultiPolygon(polygons=[[]])`, `MultiPolygon(polygons=[])`, and `MultiPolygon(polygons=[[(10, 20), (50, 20), (50, 100)], []])` (Review Focus 5). Category `dog`, image `image.jpg`. Raises `ValueError` (not `IndexError`), and the message contains `image.jpg`, `dog` and `empty polygon`.
+- `test_write__empty_polygon_raises`, parametrized over `save_confidence` `True`/`False` and over the segmentation `MultiPolygon(polygons=[[]])`, `MultiPolygon(polygons=[])`, and `MultiPolygon(polygons=[[(10, 20), (50, 20), (50, 100)], []])` (Review Focus 6). Category `dog`, image `image.jpg`. Raises `ValueError` (not `IndexError`), and the message contains `image.jpg`, `dog` and `empty polygon`.
 - `test_object_detection__save_confidence_bool_written_as_number`: a box with `confidence=True`; the line ends in `" 1.0\n"`.
 
 Tighten the comparators so a default export with a stray confidence fails. Today `_assert_yolov8_labels_equal` in `tests/integration/object_detection/test_to_yolov8.py` checks only the first five tokens, and the one in `tests/integration/instance_segmentation/test_to_yolov8.py` pairs values with `zip()`, which drops a trailing confidence. Both ignore extra rows.

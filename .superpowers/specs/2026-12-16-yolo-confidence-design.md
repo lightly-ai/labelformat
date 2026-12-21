@@ -20,6 +20,8 @@ with `save_conf=True`; YOLOv6 always writes it.
 - No prediction is dropped without an error: a line is loaded, or the import fails and names the file
   and the line. A caller can choose to skip the image instead, and is told why.
 - Well-formed ground truth is read and written exactly as today.
+- Logs stay readable on datasets with millions of objects: no message is logged once per image,
+  object or line.
 
 ## Non-goals
 
@@ -94,7 +96,7 @@ lines count):
 - a confidence outside 0 to 1.
 
 A label file that exists but can't be read is an error that names the file. A missing label file is
-handled as today (`include_images_without_label_file`).
+handled as today (`include_images_without_label_file`), but logged once (see Logging).
 
 **Behavior change:** today the detection reader logs and skips bad files and lines; it now raises,
 like the segmentation reader already does. YOLO has no comment syntax, so a bad line means a broken
@@ -131,7 +133,7 @@ option is `--save-confidence`.
 - `False`: lines are written as today.
 - `True`: the confidence is written after the coordinates, as a float formatted like the
   coordinates. An object without a confidence is written without one, because a placeholder would
-  be read back as a real confidence. The export logs one warning with the number of such objects.
+  be read back as a real confidence. They are counted for one warning (see Logging).
 
 Polygons with 1 or 2 points are written as today, and read back with the same shape. As for every
 polygon, the writer repeats the first point to close it.
@@ -139,6 +141,20 @@ polygon, the writer repeats the first point to close it.
 An empty polygon is read but can't be written, as today: a YOLO line without points is useless
 downstream, and writing it would be new code for a rare case. Today the writer fails with a bare
 `IndexError`; it now raises a clear error that names the image and the category.
+
+### Logging
+
+A predictions import can have hundreds of thousands of images without a label file, because the
+standard tools write no file for an image without predictions. One message per image makes the log
+unreadable. So the readers and writers count instead, and log one summary each:
+
+- Reader, missing label files (without `include_images_without_label_file`): today one warning per
+  image; now one warning at the end of `get_labels()` with the count and the first 5 paths.
+- Reader, images skipped by `on_label_error`: one warning at the end of `get_labels()` with the
+  count. The hook gets each error, so the caller can report them.
+- Writer, objects written without a confidence: one warning at the end of the export with the count.
+
+A summary is logged only if its count is above 0. A caller that stops reading early gets no summary.
 
 ### Known limits
 
@@ -175,8 +191,11 @@ uses the released labelformat.
   confidence, also for objects that have one. The same for the CLI with and without
   `--save-confidence`.
 - Writing an empty polygon raises the new error, with and without `save_confidence`.
-- With `save_confidence=True`, an object without a confidence is written without one, reads back as
-  `None`, and the export logs one warning with the count.
+- With `save_confidence=True`, an object without a confidence is written without one, and reads back
+  as `None`.
+- Logging: many images without a label file give one warning with the count and the first 5 paths;
+  many images skipped by the hook give one warning with the count; many objects without a confidence
+  give one warning with the count. Nothing is logged when there is nothing to report.
 - Without `on_label_error`, a bad line raises. With it, for both readers: the hook gets the label path
   and the error, that image is skipped, and the others still load. An unreadable label file goes to
   the hook too.
