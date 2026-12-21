@@ -9,8 +9,8 @@ and on export, so a predictions source can't be filtered or compared by confiden
 reader drops detection lines that have a confidence, and drops the confidence from segmentation
 lines without a warning.
 
-Ultralytics writes `class <box or polygon> [confidence]`, with the confidence only when
-`save_conf=True`.
+Every standard YOLO tool writes `class <box or polygon> [confidence]`. Most write the confidence only
+with `save_conf=True`; YOLOv6 always writes it. Sources: `.superpowers/research/2026-12-21-yolo-output-formats.md`.
 
 ## Goals
 
@@ -18,13 +18,14 @@ Ultralytics writes `class <box or polygon> [confidence]`, with the confidence on
   whether the files have one (see Known limits for the exception).
 - The YOLO writers can write the confidence, so an export can be imported again without losing it.
 - No prediction is dropped without an error: a line is loaded, or the import fails and names the file
-  and the line.
+  and the line. A caller can choose to skip the image instead, and is told the file and the line.
 - Well-formed ground truth is read and written exactly as today.
 
 ## Non-goals
 
-- Ultralytics tracking output: one label file per video frame, with a track ID at the end of each
-  line. It is a different format, and these readers don't read it.
+- Tracking output, which ends each line with a track ID (see Known limits).
+- Other YOLO outputs: oriented boxes (OBB), pose, classification, and the COCO results JSON from
+  `val save_json=True`.
 - A confidence in other formats' segmentation readers and writers, such as COCO `score`.
 
 ## Anti-goals
@@ -39,17 +40,16 @@ Ultralytics writes `class <box or polygon> [confidence]`, with the confidence on
 
 ## Approaches
 
+**Import**
+- **Count the values on each line; an extra value is a confidence (picked).** No state, no flag.
+- **Decide per dataset whether lines have a confidence, with an override flag.** Needs state, a flag,
+  and an error that can come partway through an import. Rejected.
+
 **Export**
 - **Opt-in, off by default (picked).** Matches Ultralytics' `save_conf`, and the default export can
   still be used for training. A default round trip loses the confidence.
 - **Always write it.** An export of predictions can no longer be used for training.
 - **Never write it.** The confidence can't be kept on a round trip.
-
-**Import**
-- **An extra value is a confidence; anything else is an error (picked).** Each line is read on its own,
-  by counting values.
-- **Decide per dataset whether lines have a confidence, with an override flag.** Needs state, a flag,
-  and an error that can come partway through an import. Rejected.
 
 ## Design
 
@@ -63,27 +63,60 @@ confidence.
 
 ### Reader
 
-| Line | Result |
-|---|---|
-| Detection, 5 values | box |
-| Detection, 6 values | box + confidence |
-| Segmentation, even count after the class | polygon, as today |
-| Segmentation, odd count after the class | polygon + the last value as confidence |
+Each line is read on its own, by counting the values after the class. These are the lines that
+Ultralytics (YOLOv8, v11, v26, the v10 and v12 forks), YOLOv5, v6, v7 and v9 write:
+
+| Task | Line | Values after the class | Written by | Read as |
+|---|---|---|---|---|
+| Detection | `c x y w h` | 4 | all, by default | box |
+| Detection | `c x y w h conf` | 5 | all with `save_conf`; YOLOv6 always | box + confidence |
+| Segmentation | `c x1 y1 … xn yn`, n ≥ 3 | 2n | all, by default | polygon |
+| Segmentation | `c x1 y1 … xn yn conf`, n ≥ 3 | 2n + 1 | all with `save_conf` | polygon + confidence |
+| Segmentation | `c`, `c x y`, `c x1 y1 x2 y2` | 0, 2, 4 | a mask without a usable outline¹ | polygon with 0 to 2 points |
+| Segmentation | `c conf`, `c x y conf`, `c x1 y1 x2 y2 conf` | 1, 3, 5 | the same, with `save_conf` | the same + confidence |
+
+¹ Ultralytics before 8.4.117, YOLOv5 and YOLOv9. Polygons with fewer than 3 points load as today;
+Ultralytics' own loaders skip them, and the reader leaves that to the caller.
+
+Values are written with `%g`, so `1`, `0` and `1.2e-05` are valid. A class can be written as `3` by a
+tool that holds it as a float.
+
+Reading each line on its own also reads files that mix lines with and without a confidence. The
+standard tools don't write them, since `save_conf` holds for a whole run, but our writer does (see
+Writer), and so does merging files or predicting twice into one folder with `exist_ok=True`.
 
 Anything else is an error that names the file and the line:
 
-- detection with a count other than 5 or 6,
-- segmentation with fewer than 3 points left after the confidence. A polygon needs 3 points. Lines
-  without a confidence are not checked, so ground truth reads as today,
+- detection with a count other than 4 or 5,
 - a value that isn't a finite number,
 - an unknown class ID,
 - a confidence outside 0 to 1.
 
 A label file that exists but can't be read is an error too. A missing label file is handled as today
-(`include_images_without_label_file`). Today the detection reader logs and skips
-these files and lines; it now raises, like the segmentation reader already does. YOLO has no comment
-syntax, so a malformed line means a broken file. Ultralytics skips such an image; we fail, so the user
-learns which file and line is wrong. The PR title states this behavior change.
+(`include_images_without_label_file`).
+
+**Behavior change:** today the detection reader logs and skips bad files and lines; it now raises,
+like the segmentation reader already does. YOLO has no comment syntax, so a bad line means a broken
+file. Ultralytics skips such an image; we fail, so the user learns which file and line is wrong. The
+PR title states this change.
+
+### Skipping a bad label file
+
+A caller that saves while it reads, like LightlyStudio, is left with half an import when the reader
+raises. It can't catch the error and go on, because `get_labels()` is a generator. So the YOLO inputs
+get an optional hook, `on_label_error: Optional[OnLabelErrorHook] = None`, with
+`OnLabelErrorHook = Callable[[Path, Exception], None]`.
+
+- It is an attribute set after construction, like the `on_error` hook for unreadable images. It is
+  not a constructor argument or a CLI option, so a CLI run fails loudly.
+- `None`: the error is raised.
+- With a hook: on a label error (a bad line, or a label file that can't be read), the reader calls the
+  hook with the label path and the error, and skips the image. It doesn't yield the image without
+  objects, because that would look like an image without predictions. Any other exception is raised.
+- It is separate from `on_error`, so a caller that skips unreadable images doesn't skip bad labels
+  without knowing.
+
+The hook covers bad labels only. A half import for any other reason is for the caller to handle.
 
 ### Writer
 
@@ -91,23 +124,29 @@ The YOLO writers get `save_confidence: bool = False`, named after Ultralytics' `
 option is `--save-confidence`.
 
 - `False`: lines are written as today.
-- `True`: the confidence is written after the coordinates on every line, as a float formatted like
-  the coordinates. An object without a confidence is an error, because a placeholder would be read back
-  as a real confidence. So is a polygon written with fewer than 3 points, because the reader rejects
-  it with a confidence. All objects of an image are checked for these two errors before its label
-  file is opened, so they never leave a half-written label file. Other errors behave as today.
+- `True`: the confidence is written after the coordinates, as a float formatted like the
+  coordinates. An object without a confidence is written without one, because a placeholder would
+  be read back as a real confidence. The export logs one warning with the number of such objects.
+
+Polygons with fewer than 3 points are written as today. Every written line is in the reader table,
+so it reads back the same.
 
 ### Known limits
 
-A line alone can't show what its values mean, so one kind of broken line is read wrong without an
-error: **segmentation missing its last coordinate** has an odd count and is read as a polygon with a
-confidence. This is the broken file #104 describes.
+A line alone can't show what its values mean, so some lines are read wrong without an error:
+
+- **Segmentation missing its last coordinate** has an odd count and is read as a polygon with a
+  confidence. This is the broken file #104 describes.
+- **Tracking output** ends each line with an integer track ID, starting at 1. Without `save_conf`,
+  a detection line `c x y w h 1` is read as confidence 1.0, and a track ID of 2 or more is an error,
+  as a confidence outside 0 to 1. On a segmentation line the track ID flips the count: it is read as
+  a confidence, or as half of an extra point with the real confidence.
 
 ### Upstream issues
 
-We intend to close #104 and its fix #112. An odd number of values after the class is valid Ultralytics output,
-so the reader can't reject it, and the example line in #104 is now read as a triangle with a
-confidence of 0.9 (see Known limits).
+We intend to close #104 and its fix #112. An odd number of values after the class is valid Ultralytics
+output, so the reader can't reject it. The example line in #104 is now read as a triangle with a
+confidence of 0.9.
 
 ### LightlyStudio follow-up
 
@@ -117,12 +156,16 @@ uses the released labelformat.
 
 ## Tests
 
-- Every row of the reader table, and every error case, with the file and line in the message.
-- Well-formed ground truth files are read exactly as today.
-- A file that mixes lines with and without a confidence: each line is read on its own.
-- Round trip: write with `save_confidence=True`, read back, and every confidence is kept, including 0.0
-  and 1.0. Boxes and polygons are kept too.
-- With `save_confidence=True`, an object without a confidence raises an error.
+- Every row of the reader table and every error, with the file and line in the message.
+- Well-formed ground truth is read exactly as today, including polygons with 0 to 2 points.
+- A file that mixes lines with and without a confidence.
+- Round trip with `save_confidence=True`: every confidence is kept, including 0.0 and 1.0, and so are
+  boxes and polygons, including those with fewer than 3 points.
+- With `save_confidence=True`, an object without a confidence is written without one, reads back as
+  `None`, and the export logs one warning with the count.
+- Without `on_label_error`, a bad line raises. With it, for both readers: the hook gets the label path
+  and the error, that image is skipped, and the others still load. An unreadable label file goes to
+  the hook too.
 
 ## Left to the builder
 
