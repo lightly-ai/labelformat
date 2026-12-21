@@ -35,7 +35,9 @@
 - **Empty polygon in the writer:** the new error covers a `MultiPolygon` with no polygons (today a `ValueError` without the image) and a `MultiPolygon` where any polygon has no points (today a bare `IndexError`). It is a plain `ValueError`. As today, label files written before the error stay, and the failing image's file may be partly written.
 - **Missing-confidence warning:** counted over the whole export and logged once, after the last label file, only when `save_confidence` is set and the count is above 0.
 - **Reader summaries:** logged after the loop over images in `get_labels()`. A caller that stops reading early gets no summary, as the spec says. No test for that. The "first 5 paths" of the missing-file summary are label file paths, like today's per-image message.
-- **CLI test:** only detection can carry a confidence through the CLI. No segmentation reader in the CLI gives one (COCO `score` for segmentation is a non-goal). The CLI test reads a COCO detection JSON with `score`.
+- **CLI test:** covers both tasks. Detection reads a COCO detection JSON with `score`. Segmentation converts YOLOv8 to YOLOv8, since after Task 3 the YOLOv8 segmentation reader is the one CLI segmentation reader that gives a confidence (COCO `score` for segmentation is a non-goal).
+- **Unreadable label file tests** cover both causes: bad UTF-8 (`UnicodeDecodeError`) and a directory where the label file should be (`IsADirectoryError`, an `OSError`). `exists()` is true for the directory, so it reaches the reader.
+- **Positional `COCOSingleInstanceSegmentation`** (released in v0.1.19 and exported) breaks: a third positional argument now sets `confidence`, and the `bool` check makes it raise a `TypeError`. Python 3.8 dataclasses can't make the field keyword-only. The PR 1 description states this break.
 
 ## Review Focus
 
@@ -162,6 +164,8 @@ Reuse `_make_dataset_with_background_image(tmp_path, label_line=...)` (the image
 | `0 0.5 0.5 0.2 0.1 0` | `(..., 0.0)` |
 | `0 0.5 0.5 0.2 0.1 1` | `(..., 1.0)` |
 | `0 0.5 0.5 0.2 0.1 1.2e-05` | `(..., 1.2e-05)` |
+| `0 1.005 0.5 0.2 0.1` | `([10.05, 10.0, 2.0, 2.0], None)` (a coordinate outside 0 to 1 loads as today) |
+| `0 1.005 0.5 0.2 0.1 0.75` | `([10.05, 10.0, 2.0, 2.0], 0.75)` |
 
 Compare boxes with `pytest.approx`.
 
@@ -184,7 +188,7 @@ Each asserts `pytest.raises(YOLOLabelError)` and that `str(error)` contains `f"{
 Also:
 - `test_read__non_finite_value_raises`, parametrized over `(input_cls, line)`: detection `0 nan 0.5 0.2 0.1`, `0 0.5 0.5 0.2 0.1 inf`, `0 0.5 0.5 -inf 0.1`. Raises, with `is not a finite number`. (Review Focus 1; Task 3 adds the segmentation rows.)
 - `test_object_detection__mixed_lines`: `"0 .5 .5 .2 .1\n0 .5 .5 .2 .1 0.75\n"`; the confidences are `[None, 0.75]`, in order. A parser that decides once per file fails it.
-- `test_object_detection__unreadable_label_file_raises`: write `b"\xff\xfe\x00"` as the label file; raises `YOLOLabelError`; the message is `f"{label_path}: cannot read label file: ..."`, with no `line`.
+- `test_object_detection__unreadable_label_file_raises`, parametrized over two label files: `b"\xff\xfe\x00"` written as the file, and a directory created at the label path. Raises `YOLOLabelError`; the message is `f"{label_path}: cannot read label file: ..."`, with no `line`.
 
 - [ ] **Step 2: Run the tests to make sure they fail**
 
@@ -235,6 +239,8 @@ Same dataset helper (10×20 image). `test_instance_segmentation__reads_line`, pa
 | `0 0.9` | `[]` | `0.9` |
 | `0 0.1 0.1 0.9` | `[(1, 2)]` | `0.9` |
 | `0 0.1 0.1 0.5 0.1 0.9` | `[(1, 2), (5, 2)]` | `0.9` |
+| `0 1.005 0.1 0.5 0.1 0.5 0.5` | `[(10.05, 2), (5, 2), (5, 10)]` | `None` (a coordinate outside 0 to 1 loads as today) |
+| `0 1.005 0.1 0.5 0.1 0.5 0.5 0.9` | same | `0.9` |
 
 The segmentation is always `MultiPolygon(polygons=[polygon])`. Compare polygons with `pytest.approx` on the flattened points.
 
@@ -250,7 +256,7 @@ The segmentation is always `MultiPolygon(polygons=[polygon])`. Compare polygons 
 Add segmentation rows to `test_read__non_finite_value_raises`: `0 0.1 0.1 0.5 0.1 0.5 0.5 nan` and `0 inf 0.1 0.5 0.1 0.5 0.5`.
 
 Also:
-- `test_instance_segmentation__unreadable_label_file_raises`: write `b"\xff\xfe\x00"`; raises `YOLOLabelError` with the path and `cannot read label file`. This makes sure the segmentation reader uses `_read_label_lines`.
+- `test_instance_segmentation__unreadable_label_file_raises`, parametrized over `b"\xff\xfe\x00"` and a directory at the label path, as in Task 2; raises `YOLOLabelError` with the path and `cannot read label file`. This makes sure the segmentation reader uses `_read_label_lines`.
 - `test_instance_segmentation__mixed_lines`: `"0 .1 .1 .5 .1 .5 .5\n0 .1 .1 .5 .1 .5 .5 0.9\n"`; the confidences are `[None, 0.9]`, in order.
 - `test_read__line_number_counts_blank_lines`, parametrized over both readers: detection file `"\n0 .5 .5 .2 .2\n\n0 .5 .5\n"`, segmentation file `"\n0 .1 .1 .5 .1 .5 .5\n\n7 .1 .1 .5 .1 .5 .5\n"`; the message contains `line 4:`. (Review Focus 2)
 
@@ -293,11 +299,12 @@ No existing test asserts the old per-image warning for a missing label file (che
 
 - [ ] **Step 1: Write the failing tests**
 
-Add a helper `_make_dataset_with_labels(tmp_path, labels: Dict[str, Union[str, bytes]]) -> Path`: one 10×20 image `images/<stem>.jpg` and one `labels/<stem>.txt` per entry. Every test is parametrized over both readers, with a good line and a bad line for each: detection `"0 .5 .5 .2 .2\n"` and `"0 .5 .5\n"`; segmentation `"0 .1 .1 .5 .1 .5 .5\n"` and `"7 .1 .1 .5 .1 .5 .5\n"`.
+Add a helper `_make_dataset_with_labels(tmp_path, labels: Dict[str, Union[str, bytes, None]]) -> Path`: one 10×20 image `images/<stem>.jpg` and one `labels/<stem>.txt` per entry. For `None`, `labels/<stem>.txt` is created as a directory. Every test is parametrized over both readers, with a good line and a bad line for each: detection `"0 .5 .5 .2 .2\n"` and `"0 .5 .5\n"`; segmentation `"0 .1 .1 .5 .1 .5 .5\n"` and `"7 .1 .1 .5 .1 .5 .5\n"`.
 
 - `test_on_label_error__default_raises`: labels `{"good": good, "bad": bad}`, no hook; `list(get_labels())` raises `YOLOLabelError`.
 - `test_on_label_error__skips_image`: labels `{"good": good, "bad": good + bad}` (the bad line is line 2); the hook appends `(path, error)` to a list. `get_labels()` yields only `good.jpg`, with one object. The list has one entry: `path == labels_dir / "bad.txt"`, `isinstance(error, YOLOLabelError)`, and `"line 2:" in str(error)`. (Review Focus 3)
-- `test_on_label_error__unreadable_label_file`: labels `{"good": good, "bad": b"\xff\xfe\x00"}`; the same checks, with `"cannot read label file" in str(error)`.
+- `test_on_label_error__unreadable_label_file`, labels `{"good": good, "bad": unreadable}`, parametrized over `unreadable` = `b"\xff\xfe\x00"` and `None` (a directory); the same checks, with `"cannot read label file" in str(error)`.
+- `test_on_label_error__hook_error_propagates`: labels `{"good": good, "bad": bad}`; the hook raises `RuntimeError("stop")`; `list(get_labels())` raises that `RuntimeError`. This catches a reader that swallows every exception around the hook.
 - `test_on_label_error__get_images_lists_all`: with the hook set, `get_images()` lists both `bad.jpg` and `good.jpg`, and the hook is not called.
 
 `TestYOLOv8ReadSummary`, every test parametrized over both readers and using `caplog` at `WARNING` for `labelformat.formats.yolov8`:
@@ -349,7 +356,7 @@ git commit -m "YOLO readers: add on_label_error, log one summary instead of one 
 Run: `make format && make static-checks && make test`
 Expected: all pass.
 
-Push and open a draft PR against PR 0's branch with PR 1's title from the PR Plan. The description says: the YOLO readers now keep a confidence after the box or polygon; bad YOLO detection lines and unreadable label files now fail the import instead of being skipped, naming the file and line; a Python caller can set `on_label_error` to skip such an image instead; images without a label file are no longer logged one warning per image, but in one warning at the end with the count and the first 5 paths, and images skipped by the hook get one warning with the count; polygons with fewer than 3 points load as today; it closes #104 and #112 with the reason from the spec's "Upstream issues"; writing the confidence comes in PR 2.
+Push and open a draft PR against PR 0's branch with PR 1's title from the PR Plan. The description says: the YOLO readers now keep a confidence after the box or polygon; bad YOLO detection lines and unreadable label files now fail the import instead of being skipped, naming the file and line; `SingleInstanceSegmentation` gets `confidence`, so `COCOSingleInstanceSegmentation(category, segmentation, is_crowd)` by position now raises a `TypeError` and must pass `is_crowd=` by keyword; a Python caller can set `on_label_error` to skip such an image instead; images without a label file are no longer logged one warning per image, but in one warning at the end with the count and the first 5 paths, and images skipped by the hook get one warning with the count; polygons with fewer than 3 points load as today; it closes #104 and #112 with the reason from the spec's "Upstream issues"; writing the confidence comes in PR 2.
 
 - [ ] **Step 7: Create the PR 2 branch on top**
 
@@ -398,6 +405,8 @@ Both tightened comparators pass on today's writer (checked).
 In `tests/integration/object_detection/test_inverse.py`, add `test_yolov8_inverse__with_confidence`: like `test_yolov8_inverse` with `get_input(with_confidence=True)` and `save_confidence=True`; the labels read back equal the input.
 
 In the new `tests/integration/test_yolov8_cli.py`, add `test_cli__save_confidence`, parametrized over `([], "1 0.2 0.15 0.2 0.1\n")` and `(["--save-confidence"], "1 0.2 0.15 0.2 0.1 0.4\n")`. Write a COCO detection JSON to `tmp_path / "train.json"`: one image `image.jpg` (100×200), categories `0 cat`, `1 dog`, one annotation of category 1 with `bbox` `[10, 20, 20, 20]` and `score` `0.4`. Set `sys.argv` with `monkeypatch` to `["labelformat", "convert", "--task", "object-detection", "--input-format", "coco", "--input-file", <json>, "--output-format", "yolov8", "--output-file", <tmp_path / "out/data.yaml">, *extra]` and call `labelformat.cli.cli.main()`. The label file `out/labels/image.txt` equals the expected string exactly.
+
+In the same file, add `test_cli__save_confidence_segmentation`, parametrized over `([], "0 0.1 0.1 0.5 0.1 0.5 0.5 0.1 0.1\n")` and `(["--save-confidence"], "0 0.1 0.1 0.5 0.1 0.5 0.5 0.1 0.1 0.4\n")`. Write a YOLOv8 dataset under `tmp_path / "in"`: `data.yaml` with `path: .`, `train: images`, `names: {0: cat}`; a 100×200 `images/image.jpg`; and `labels/image.txt` with `"0 0.1 0.1 0.5 0.1 0.5 0.5 0.4\n"`. Run the CLI with `--task instance-segmentation --input-format yolov8 --input-file <in/data.yaml> --output-format yolov8 --output-file <out/data.yaml>` and the extra arguments. The label file `out/labels/image.txt` equals the expected string exactly; the writer repeats the first point, as today.
 
 - [ ] **Step 2: Run the tests to make sure they fail**
 
