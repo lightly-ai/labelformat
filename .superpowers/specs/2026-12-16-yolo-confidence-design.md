@@ -18,7 +18,7 @@ with `save_conf=True`; YOLOv6 always writes it.
   whether the files have one (see Known limits for the exception).
 - The YOLO writers can write the confidence, so an export can be imported again without losing it.
 - No prediction is dropped without an error: a line is loaded, or the import fails and names the file
-  and the line. A caller can choose to skip the image instead, and is told why.
+  and the line.
 - Well-formed ground truth is read and written exactly as today.
 - Logs stay readable on datasets with millions of objects: no message is logged once per image,
   object or line.
@@ -46,6 +46,16 @@ with `save_conf=True`; YOLOv6 always writes it.
 - **Count the values on each line; an extra value is a confidence (picked).** No state, no flag.
 - **Decide per dataset whether lines have a confidence, with an override flag.** Needs state, a flag,
   and an error that can come partway through an import. Rejected.
+
+**A bad label file**
+- **Fail, naming the file and the line (picked).** What the segmentation reader already does. Most
+  bad files come from a dataset of the wrong kind, such as tracking output or oriented boxes, where
+  every file is bad. A loud error tells the user that; skipping would load an empty dataset.
+- **An optional hook that skips the image.** Lets a caller like LightlyStudio load the other images
+  when a few files are bad. Rejected for now: it adds public API next to `on_error`; the skipped
+  image is still listed by `get_images()`, so a writer like COCO exports it without annotations; and
+  a missing image in a predictions source looks like an image without predictions. It can be added
+  later without breaking anything, if users hit datasets with a few bad files.
 
 **Export**
 - **Opt-in, off by default (picked).** Matches Ultralytics' `save_conf`, and the default export can
@@ -103,29 +113,6 @@ like the segmentation reader already does. YOLO has no comment syntax, so a bad 
 file. Ultralytics skips such an image; we fail, so the user learns which file and line is wrong. The
 PR title states this change.
 
-### Skipping a bad label file
-
-A caller that saves while it reads, like LightlyStudio, is left with half an import when the reader
-raises. It can't catch the error and go on, because `get_labels()` is a generator. So the YOLO inputs
-get an optional hook, `on_label_error: Optional[OnLabelErrorHook] = None`, with
-`OnLabelErrorHook = Callable[[Path, Exception], None]`.
-
-- It is an attribute set after construction, like the `on_error` hook for unreadable images. It is
-  not a constructor argument or a CLI option, so a CLI run fails loudly.
-- `None`: the error is raised.
-- With a hook: on a label error (a bad line, or a label file that can't be read), the reader calls the
-  hook with the label path and the error, and skips the image in `get_labels()`. It doesn't yield the
-  image without objects, because that would look like an image without predictions. Any other
-  exception is raised.
-- `get_images()` doesn't read labels, so it still lists the image. Knowing about it there would need
-  state or a second read. A caller that uses both removes the image itself, using the path the hook
-  got. The writers don't know about the hook: a caller that sets it and passes the input to a writer
-  that uses `get_images()`, like the COCO writers, gets the skipped image without annotations.
-- It is separate from `on_error`, so a caller that skips unreadable images doesn't skip bad labels
-  without knowing.
-
-The hook covers bad labels only. A half import for any other reason is for the caller to handle.
-
 ### Writer
 
 The YOLO writers get `save_confidence: bool = False`, named after Ultralytics' `save_conf`. The CLI
@@ -151,8 +138,6 @@ unreadable. So the readers and writers count instead, and log one summary each:
 
 - Reader, missing label files (without `include_images_without_label_file`): today one warning per
   image; now one warning at the end of `get_labels()` with the count and the first 5 paths.
-- Reader, images skipped by `on_label_error`: one warning at the end of `get_labels()` with the
-  count. The hook gets each error, so the caller can report them.
 - Writer, objects written without a confidence: one warning at the end of the export with the count.
 
 A summary is logged only if its count is above 0. A caller that stops reading early gets no summary.
@@ -195,11 +180,8 @@ uses the released labelformat.
 - With `save_confidence=True`, an object without a confidence is written without one, and reads back
   as `None`.
 - Logging: many images without a label file give one warning with the count and the first 5 paths;
-  many images skipped by the hook give one warning with the count; many objects without a confidence
-  give one warning with the count. Nothing is logged when there is nothing to report.
-- Without `on_label_error`, a bad line raises. With it, for both readers: the hook gets the label path
-  and the error, that image is skipped, and the others still load. An unreadable label file goes to
-  the hook too.
+  many objects without a confidence give one warning with the count. Nothing is logged when there
+  is nothing to report.
 
 ## Left to the builder
 
