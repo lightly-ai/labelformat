@@ -10,7 +10,7 @@ reader drops detection lines that have a confidence, and drops the confidence fr
 lines without a warning.
 
 Every standard YOLO tool writes `class <box or polygon> [confidence]`. Most write the confidence only
-with `save_conf=True`; YOLOv6 always writes it. Sources: `.superpowers/research/2026-12-21-yolo-output-formats.md`.
+with `save_conf=True`; YOLOv6 always writes it.
 
 ## Goals
 
@@ -18,7 +18,7 @@ with `save_conf=True`; YOLOv6 always writes it. Sources: `.superpowers/research/
   whether the files have one (see Known limits for the exception).
 - The YOLO writers can write the confidence, so an export can be imported again without losing it.
 - No prediction is dropped without an error: a line is loaded, or the import fails and names the file
-  and the line. A caller can choose to skip the image instead, and is told the file and the line.
+  and the line. A caller can choose to skip the image instead, and is told why.
 - Well-formed ground truth is read and written exactly as today.
 
 ## Non-goals
@@ -85,15 +85,16 @@ Reading each line on its own also reads files that mix lines with and without a 
 standard tools don't write them, since `save_conf` holds for a whole run, but our writer does (see
 Writer), and so does merging files or predicting twice into one folder with `exist_ok=True`.
 
-Anything else is an error that names the file and the line:
+Anything else is an error that names the file and the line, numbered as an editor shows it (blank
+lines count):
 
 - detection with a count other than 4 or 5,
 - a value that isn't a finite number,
-- an unknown class ID,
+- a class ID that isn't an integer (`0.0`, `0.5`), as today, or that is unknown,
 - a confidence outside 0 to 1.
 
-A label file that exists but can't be read is an error too. A missing label file is handled as today
-(`include_images_without_label_file`).
+A label file that exists but can't be read is an error that names the file. A missing label file is
+handled as today (`include_images_without_label_file`).
 
 **Behavior change:** today the detection reader logs and skips bad files and lines; it now raises,
 like the segmentation reader already does. YOLO has no comment syntax, so a bad line means a broken
@@ -111,8 +112,12 @@ get an optional hook, `on_label_error: Optional[OnLabelErrorHook] = None`, with
   not a constructor argument or a CLI option, so a CLI run fails loudly.
 - `None`: the error is raised.
 - With a hook: on a label error (a bad line, or a label file that can't be read), the reader calls the
-  hook with the label path and the error, and skips the image. It doesn't yield the image without
-  objects, because that would look like an image without predictions. Any other exception is raised.
+  hook with the label path and the error, and skips the image in `get_labels()`. It doesn't yield the
+  image without objects, because that would look like an image without predictions. Any other
+  exception is raised.
+- `get_images()` doesn't read labels, so it still lists the image. Knowing about it there would need
+  state or a second read. A caller that uses both, like the COCO writers, removes the image itself,
+  using the path the hook got.
 - It is separate from `on_error`, so a caller that skips unreadable images doesn't skip bad labels
   without knowing.
 
@@ -128,8 +133,12 @@ option is `--save-confidence`.
   coordinates. An object without a confidence is written without one, because a placeholder would
   be read back as a real confidence. The export logs one warning with the number of such objects.
 
-Polygons with fewer than 3 points are written as today. Every written line is in the reader table,
-so it reads back the same.
+Polygons with 1 or 2 points are written as today, and read back with the same shape. As for every
+polygon, the writer repeats the first point to close it.
+
+An empty polygon is read but can't be written, as today: a YOLO line without points is useless
+downstream, and writing it would be new code for a rare case. Today the writer fails with a bare
+`IndexError`; it now raises a clear error that names the image and the category.
 
 ### Known limits
 
@@ -156,11 +165,16 @@ uses the released labelformat.
 
 ## Tests
 
-- Every row of the reader table and every error, with the file and line in the message.
+- Every row of the reader table and every error, with the file and line in the message (the file
+  only, for a file that can't be read). The line number counts blank lines.
 - Well-formed ground truth is read exactly as today, including polygons with 0 to 2 points.
 - A file that mixes lines with and without a confidence.
 - Round trip with `save_confidence=True`: every confidence is kept, including 0.0 and 1.0, and so are
-  boxes and polygons, including those with fewer than 3 points.
+  boxes and polygons, including those with 1 or 2 points.
+- The default export, and `save_confidence=False`, write the same files as today, without a
+  confidence, also for objects that have one. The same for the CLI with and without
+  `--save-confidence`.
+- Writing an empty polygon raises the new error, with and without `save_confidence`.
 - With `save_confidence=True`, an object without a confidence is written without one, reads back as
   `None`, and the export logs one warning with the count.
 - Without `on_label_error`, a bad line raises. With it, for both readers: the hook gets the label path
