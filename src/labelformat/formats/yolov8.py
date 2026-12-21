@@ -1,7 +1,8 @@
 import logging
+import math
 from argparse import ArgumentParser
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Optional, Sequence
 
 import yaml
 
@@ -287,7 +288,15 @@ class YOLOv8ObjectDetectionOutput(_YOLOv8BaseOutput, ObjectDetectionOutput):
             label_path.parent.mkdir(parents=True, exist_ok=True)
             with label_path.open("w") as file:
                 for obj in label.objects:
-                    cx, cy, w, h = obj.box.to_format(format=BoundingBoxFormat.CXCYWH)
+                    box = _clip_box(
+                        box=obj.box, width=label.image.width, height=label.image.height
+                    )
+                    if box is None:
+                        logger.warning(
+                            f"Box {obj.box} is outside of image '{label.image.filename}'. Skipping this annotation."
+                        )
+                        continue
+                    cx, cy, w, h = box.to_format(format=BoundingBoxFormat.CXCYWH)
                     rcx = cx / label.image.width
                     rcy = cy / label.image.height
                     rw = w / label.image.width
@@ -317,7 +326,17 @@ class YOLOv8InstanceSegmentationOutput(_YOLOv8BaseOutput, InstanceSegmentationOu
                         raise ValueError(
                             f"YOLOv8 format only supports MultiPolygon segmentation."
                         )
-                    polygon = _multipolygon_to_polygon(multipolygon=obj.segmentation)
+                    segmentation = _clip_multipolygon(
+                        multipolygon=obj.segmentation,
+                        width=label.image.width,
+                        height=label.image.height,
+                    )
+                    if obj.segmentation.polygons and not segmentation.polygons:
+                        logger.warning(
+                            f"A polygon is outside of image '{label.image.filename}'. Skipping this annotation."
+                        )
+                        continue
+                    polygon = _multipolygon_to_polygon(multipolygon=segmentation)
                     polygon_str = " ".join(
                         [
                             f"{x / label.image.width} {y / label.image.height}"
@@ -342,6 +361,82 @@ def _save_dataset_yaml(
             },
             file,
         )
+
+
+def _clip_box(box: BoundingBox, width: int, height: int) -> Optional[BoundingBox]:
+    """Clip a box to the image, or return None if it has no area there.
+
+    A box that does not reach outside of the image is returned as it is.
+    """
+    clipped = BoundingBox(
+        xmin=max(box.xmin, 0),
+        ymin=max(box.ymin, 0),
+        xmax=min(box.xmax, width),
+        ymax=min(box.ymax, height),
+    )
+    if clipped == box:
+        return box
+    if clipped.xmin >= clipped.xmax or clipped.ymin >= clipped.ymax:
+        return None
+    return clipped
+
+
+def _clip_multipolygon(
+    multipolygon: MultiPolygon, width: int, height: int
+) -> MultiPolygon:
+    """Clip every part to the image and drop the parts that have no area there.
+
+    A part that does not reach outside of the image is kept as it is.
+    """
+    polygons = []
+    for polygon in multipolygon.polygons:
+        if all(0 <= x <= width and 0 <= y <= height for x, y in polygon):
+            polygons.append(polygon)
+            continue
+        clipped = polygon
+        for axis, limit, sign in (
+            (0, 0, 1),
+            (0, width, -1),
+            (1, 0, 1),
+            (1, height, -1),
+        ):
+            clipped = _clip_polygon_to_half_plane(
+                polygon=clipped, axis=axis, limit=limit, sign=sign
+            )
+        # Edges along the image border cancel out only up to rounding errors.
+        if not math.isclose(_signed_area(polygon=clipped), 0.0, abs_tol=1e-6):
+            polygons.append(clipped)
+    return MultiPolygon(polygons=polygons)
+
+
+def _clip_polygon_to_half_plane(
+    polygon: Sequence[Point], axis: int, limit: float, sign: int
+) -> List[Point]:
+    """Keep the side of a line where `sign * (point[axis] - limit) >= 0`.
+
+    This is one step of the Sutherland-Hodgman algorithm. If a concave polygon
+    is cut into several pieces, they stay connected along the line.
+    """
+    out: List[Point] = []
+    for start, end in zip([*polygon[-1:], *polygon[:-1]], polygon):
+        start_inside = sign * (start[axis] - limit) >= 0
+        end_inside = sign * (end[axis] - limit) >= 0
+        if start_inside != end_inside:
+            t = (limit - start[axis]) / (end[axis] - start[axis])
+            other = start[1 - axis] + t * (end[1 - axis] - start[1 - axis])
+            # The median, as rounding can put the point just past the end of the edge.
+            other = sorted((start[1 - axis], other, end[1 - axis]))[1]
+            out.append((limit, other) if axis == 0 else (other, limit))
+        if end_inside:
+            out.append(end)
+    return out
+
+
+def _signed_area(polygon: Sequence[Point]) -> float:
+    return 0.5 * sum(
+        x0 * y1 - x1 * y0
+        for (x0, y0), (x1, y1) in zip([*polygon[-1:], *polygon[:-1]], polygon)
+    )
 
 
 def _multipolygon_to_polygon(
