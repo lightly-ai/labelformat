@@ -80,15 +80,15 @@ Ultralytics (YOLOv8, v11, v26, the v10 and v12 forks), YOLOv5, v6, v7 and v9 wri
 ¹ Ultralytics before 8.4.117, YOLOv5 and YOLOv9. Polygons with fewer than 3 points load as today;
 Ultralytics' own loaders skip them, and the reader leaves that to the caller.
 
-Values are written with `%g`, so `1`, `0` and `1.2e-05` are valid. A class can be written as `3` by a
+The standard tools write values with `%g`, so `1`, `0` and `1.2e-05` are valid. A class can be written as `3` by a
 tool that holds it as a float.
 
 Reading each line on its own also reads files that mix lines with and without a confidence. The
 standard tools don't write them, since `save_conf` holds for a whole run, but our writer does (see
 Writer), and so does merging files or predicting twice into one folder with `exist_ok=True`.
 
-Anything else is an error that names the file and the line, numbered as an editor shows it (blank
-lines count):
+Blank lines are skipped, as today. Anything else is an error that names the file and the line,
+numbered as an editor shows it (blank lines count):
 
 - detection with a count other than 4 or 5,
 - a value that isn't a finite number,
@@ -118,8 +118,9 @@ get an optional hook, `on_label_error: Optional[OnLabelErrorHook] = None`, with
   image without objects, because that would look like an image without predictions. Any other
   exception is raised.
 - `get_images()` doesn't read labels, so it still lists the image. Knowing about it there would need
-  state or a second read. A caller that uses both, like the COCO writers, removes the image itself,
-  using the path the hook got.
+  state or a second read. A caller that uses both removes the image itself, using the path the hook
+  got. The writers don't know about the hook: a caller that sets it and passes the input to a writer
+  that uses `get_images()`, like the COCO writers, gets the skipped image without annotations.
 - It is separate from `on_error`, so a caller that skips unreadable images doesn't skip bad labels
   without knowing.
 
@@ -135,8 +136,8 @@ option is `--save-confidence`.
   coordinates. An object without a confidence is written without one, because a placeholder would
   be read back as a real confidence. They are counted for one warning (see Logging).
 
-Polygons with 1 or 2 points are written as today, and read back with the same shape. As for every
-polygon, the writer repeats the first point to close it.
+Polygons with 1 or 2 points are written as today. As for every polygon, the writer repeats the
+first point to close it, so they read back with 2 or 3 points.
 
 An empty polygon is read but can't be written, as today: a YOLO line without points is useless
 downstream, and writing it would be new code for a rare case. Today the writer fails with a bare
@@ -186,7 +187,7 @@ uses the released labelformat.
 - Well-formed ground truth is read exactly as today, including polygons with 0 to 2 points.
 - A file that mixes lines with and without a confidence.
 - Round trip with `save_confidence=True`: every confidence is kept, including 0.0 and 1.0, and so are
-  boxes and polygons, including those with 1 or 2 points.
+  boxes. Polygons, including those with 1 or 2 points, read back with the first point repeated.
 - The default export, and `save_confidence=False`, write the same files as today, without a
   confidence, also for objects that have one. The same for the CLI with and without
   `--save-confidence`.
