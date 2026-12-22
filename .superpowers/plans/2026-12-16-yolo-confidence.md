@@ -142,7 +142,7 @@ git commit -m "Add confidence to SingleInstanceSegmentation"
 **Interfaces:**
 - Produces: `class YOLOLabelError(ValueError)` in `labelformat.errors`, with no extra fields.
 - Produces (private, in `yolov8.py`):
-  - `_read_label_lines(label_path: Path) -> List[Tuple[int, List[str]]]`: `(line_number, line.split())` for each non-blank line, numbered from 1 over all lines. Opens the file with `encoding="utf-8"`, so bad UTF-8 fails the same way on every platform. Reads the whole file inside the `try`. Wraps `OSError` and `UnicodeDecodeError` as in "Decisions".
+  - `_read_label_lines(label_path: Path) -> List[Tuple[int, List[str]]]`: `(line_number, line.split())` for each non-blank line, numbered from 1 over all lines. Opens the file with `encoding="utf-8-sig"`, so bad UTF-8 fails the same way on every platform, and a byte order mark (BOM), which some Windows tools add, is not read as part of the first class ID. Reads the whole file inside the `try`. Wraps `OSError` and `UnicodeDecodeError` as in "Decisions".
   - `_parse_label_line(label_path: Path, line_number: int, values: List[str], category_id_to_category: Dict[int, Category]) -> Tuple[Category, List[float]]`: the category and every value after the class as a finite float. The class is parsed with `int()`, as today.
   - `_check_confidence(label_path: Path, line_number: int, confidence: float) -> float`: returns it, or raises when it is outside `[0, 1]`.
   - `_label_error(label_path: Path, line_number: int, reason: str) -> YOLOLabelError`.
@@ -185,6 +185,7 @@ Each asserts `pytest.raises(YOLOLabelError)` and that `str(error)` contains `f"{
 Also:
 - `test_read__non_finite_value_raises`, parametrized over `(input_cls, line)`: detection `0 nan 0.5 0.2 0.1`, `0 0.5 0.5 0.2 0.1 inf`, `0 0.5 0.5 -inf 0.1`. Raises, with `is not a finite number`. (Review Focus 1; Task 3 adds the segmentation rows.)
 - `test_object_detection__mixed_lines`: `"0 .5 .5 .2 .1\n0 .5 .5 .2 .1 0.75\n"`; the confidences are `[None, 0.75]`, in order. A parser that decides once per file fails it.
+- `test_object_detection__label_file_with_bom`: `b"\xef\xbb\xbf0 0.5 0.5 0.2 0.1\n"` written as the file; loads one object with the box `[5.0, 10.0, 2.0, 2.0]`.
 - `test_object_detection__unreadable_label_file_raises`, parametrized over two label files: `b"\xff\xfe\x00"` written as the file, and a directory created at the label path. Raises `YOLOLabelError`; the message is `f"{label_path}: cannot read label file: ..."`, with no `line`.
 
 - [ ] **Step 2: Run the tests to make sure they fail**

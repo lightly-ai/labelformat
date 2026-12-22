@@ -48,9 +48,9 @@ with `save_conf=True`; YOLOv6 always writes it.
   and an error that can come partway through an import. Rejected.
 
 **A bad label file**
-- **Fail, naming the file and the line (picked).** What the segmentation reader already does. Most
-  bad files come from a dataset of the wrong kind, such as tracking output or oriented boxes, where
-  every file is bad. A loud error tells the user that; skipping would load an empty dataset.
+- **Fail, naming the file and the line (picked).** Most bad files come from a dataset of the wrong
+  kind, such as tracking output or oriented boxes, where every file is bad. A loud error tells the
+  user that; skipping would load an empty dataset.
 - **An optional hook that skips the image.** Lets a caller like LightlyStudio load the other images
   when a few files are bad. Rejected for now: it adds public API next to `on_error`; the skipped
   image is still listed by `get_images()`, so a writer like COCO exports it without annotations; and
@@ -164,6 +164,10 @@ confidence of 0.9.
 A separate PR after the labelformat release: the import passes the confidence of segmentations, the
 polygon export passes it to labelformat, the YOLO export gets `save_confidence`, and LightlyStudio
 uses the released labelformat.
+
+Adding annotations to images already in LightlyStudio saves every 32 images while reading, so a bad
+label file leaves the earlier images saved, and a retry can add their annotations twice. The follow-up
+reads all labels before it saves any, at the cost of holding them in memory.
 
 ## Tests
 
