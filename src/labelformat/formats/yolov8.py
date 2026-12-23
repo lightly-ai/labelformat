@@ -380,10 +380,8 @@ class YOLOv8ObjectDetectionOutput(_YOLOv8BaseOutput, ObjectDetectionOutput):
                     rh = h / label.image.height
                     line = f"{obj.category.id} {rcx} {rcy} {rw} {rh}"
                     if self._save_confidence:
-                        if obj.confidence is None:
-                            missing_count += 1
-                        else:
-                            line += f" {float(obj.confidence)}"
+                        line += _confidence_suffix(obj.confidence)
+                        missing_count += obj.confidence is None
                     file.write(f"{line}\n")
         _log_missing_confidences(count=missing_count)
 
@@ -412,7 +410,7 @@ class YOLOv8InstanceSegmentationOutput(_YOLOv8BaseOutput, InstanceSegmentationOu
                             f"YOLOv8 format only supports MultiPolygon segmentation."
                         )
                     polygons = obj.segmentation.polygons
-                    if not polygons or not all(polygons):
+                    if not polygons or any(len(polygon) == 0 for polygon in polygons):
                         raise ValueError(
                             f"Object of category '{obj.category.name}' in image "
                             f"'{label.image.filename}' has an empty polygon, which "
@@ -427,10 +425,8 @@ class YOLOv8InstanceSegmentationOutput(_YOLOv8BaseOutput, InstanceSegmentationOu
                     )
                     line = f"{obj.category.id} {polygon_str}"
                     if self._save_confidence:
-                        if obj.confidence is None:
-                            missing_count += 1
-                        else:
-                            line += f" {float(obj.confidence)}"
+                        line += _confidence_suffix(obj.confidence)
+                        missing_count += obj.confidence is None
                     file.write(f"{line}\n")
         _log_missing_confidences(count=missing_count)
 
@@ -490,6 +486,11 @@ def _log_missing_label_files(first_label_paths: List[Path], count: int) -> None:
             f"First {len(first_label_paths)}: "
             f"{', '.join(str(p) for p in first_label_paths)}"
         )
+
+
+def _confidence_suffix(confidence: Optional[float]) -> str:
+    """Return the text that adds the confidence to a label line, if there is one."""
+    return "" if confidence is None else f" {float(confidence)}"
 
 
 def _log_missing_confidences(count: int) -> None:

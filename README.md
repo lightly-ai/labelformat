@@ -198,7 +198,7 @@ usage: labelformat convert [-h] --task
                            --output-format
                            {coco,kitti,labelbox,lightly,pascalvoc,yolov5,yolov6,yolov7,yolov8}
                            --input-file INPUT_FILE --output-file OUTPUT_FILE
-                           [--output-split OUTPUT_SPLIT]
+                           [--output-split OUTPUT_SPLIT] [--save-confidence]
 
 Convert labels from one format to another.
 
@@ -219,6 +219,8 @@ optional arguments:
                         Output data.yaml file
   --output-split OUTPUT_SPLIT
                         Split to use
+  --save-confidence     Write the confidence of each object that has one.
+                        Ultralytics can't train on such files
 ```
 
 ### Code
