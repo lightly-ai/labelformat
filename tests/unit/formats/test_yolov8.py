@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypedDict, Union
 
@@ -676,6 +677,39 @@ def test_read__bad_file_among_good_raises(
 
     with pytest.raises(YOLOLabelError, match="line 2:"):
         list(input_obj.get_labels())
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="Folder permissions do not apply to root or on Windows.",
+)
+@pytest.mark.parametrize("include_images_without_label_file", [True, False])
+@pytest.mark.parametrize("input_cls, good_line, bad_line", _READERS_WITH_LINES)
+def test_read__inaccessible_labels_dir_raises(
+    tmp_path: Path,
+    input_cls: YOLOv8InputClass,
+    good_line: str,
+    bad_line: str,
+    include_images_without_label_file: bool,
+) -> None:
+    config_file = _make_dataset_with_labels(tmp_path=tmp_path, labels={"a": good_line})
+    labels_dir = tmp_path / "labels"
+    input_obj = input_cls(
+        input_file=config_file,
+        input_split="train",
+        include_images_without_label_file=include_images_without_label_file,
+    )
+
+    labels_dir.chmod(0)
+    try:
+        with pytest.raises(YOLOLabelError) as exc_info:
+            list(input_obj.get_labels())
+    finally:
+        labels_dir.chmod(0o700)
+
+    assert str(exc_info.value).startswith(
+        f"{labels_dir / 'a.txt'}: cannot read label file: "
+    )
 
 
 @pytest.mark.parametrize("input_cls, good_line, bad_line", _READERS_WITH_LINES)

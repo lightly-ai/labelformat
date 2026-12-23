@@ -158,7 +158,8 @@ class YOLOv8ObjectDetectionInput(_YOLOv8BaseInput, ObjectDetectionInput):
         first_missing_paths: List[Path] = []
         for image in self.get_images():
             label_path = (labels_dir / image.filename).with_suffix(".txt")
-            if not label_path.exists():
+            lines = _read_label_lines(label_path)
+            if lines is None:
                 if self._include_images_without_label_file:
                     yield ImageObjectDetection(image=image, objects=[])
                 else:
@@ -169,8 +170,9 @@ class YOLOv8ObjectDetectionInput(_YOLOv8BaseInput, ObjectDetectionInput):
 
             yield ImageObjectDetection(
                 image=image,
-                objects=self._read_detections(
+                objects=self._parse_detections(
                     label_path=label_path,
+                    lines=lines,
                     image=image,
                     category_id_to_category=category_id_to_category,
                 ),
@@ -179,15 +181,16 @@ class YOLOv8ObjectDetectionInput(_YOLOv8BaseInput, ObjectDetectionInput):
             first_label_paths=first_missing_paths, count=missing_count
         )
 
-    def _read_detections(
+    def _parse_detections(
         self,
         label_path: Path,
+        lines: List[Tuple[int, List[str]]],
         image: Image,
         category_id_to_category: Dict[int, Category],
     ) -> List[SingleObjectDetection]:
-        """Read the objects of one label file."""
+        """Parse the lines of one label file into objects."""
         objects = []
-        for line_number, values in _read_label_lines(label_path):
+        for line_number, values in lines:
             num_values = len(values) - 1
             if num_values not in (4, 5):
                 raise _label_error(
@@ -251,7 +254,8 @@ class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInpu
         first_missing_paths: List[Path] = []
         for image in self.get_images():
             label_path = (labels_dir / image.filename).with_suffix(".txt")
-            if not label_path.exists():
+            lines = _read_label_lines(label_path)
+            if lines is None:
                 if self._include_images_without_label_file:
                     yield ImageInstanceSegmentation(image=image, objects=[])
                 else:
@@ -262,8 +266,9 @@ class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInpu
 
             yield ImageInstanceSegmentation(
                 image=image,
-                objects=self._read_segmentations(
+                objects=self._parse_segmentations(
                     label_path=label_path,
+                    lines=lines,
                     image=image,
                     category_id_to_category=category_id_to_category,
                 ),
@@ -272,15 +277,16 @@ class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInpu
             first_label_paths=first_missing_paths, count=missing_count
         )
 
-    def _read_segmentations(
+    def _parse_segmentations(
         self,
         label_path: Path,
+        lines: List[Tuple[int, List[str]]],
         image: Image,
         category_id_to_category: Dict[int, Category],
     ) -> List[SingleInstanceSegmentation]:
-        """Read the objects of one label file."""
+        """Parse the lines of one label file into objects."""
         objects = []
-        for line_number, values in _read_label_lines(label_path):
+        for line_number, values in lines:
             category, numbers = _parse_label_line(
                 label_path, line_number, values, category_id_to_category
             )
@@ -441,10 +447,11 @@ def _log_missing_label_files(first_label_paths: List[Path], count: int) -> None:
         )
 
 
-def _read_label_lines(label_path: Path) -> List[Tuple[int, List[str]]]:
+def _read_label_lines(label_path: Path) -> Optional[List[Tuple[int, List[str]]]]:
     """Read a label file into (line number, values) pairs, skipping blank lines.
 
-    Line numbers start at 1 and count blank lines.
+    Line numbers start at 1 and count blank lines. Returns None if the file does
+    not exist.
     """
     try:
         # utf-8-sig drops the byte order mark that some Windows tools add.
@@ -454,6 +461,10 @@ def _read_label_lines(label_path: Path) -> List[Tuple[int, List[str]]]:
                 for line_number, line in enumerate(file, start=1)
                 if line.strip()
             ]
+    except (FileNotFoundError, NotADirectoryError):
+        # Not checked with Path.exists(), which since Python 3.14 also returns False
+        # for a file in a folder without access.
+        return None
     except (OSError, UnicodeDecodeError) as error:
         raise YOLOLabelError(
             f"{label_path}: cannot read label file: {error}"
