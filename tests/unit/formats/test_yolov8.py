@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable, Dict, List, Tuple, Type, TypedDict, Union
+from typing import Any, Callable, Dict, List, Tuple, Type, TypedDict, Union
 
 import PIL.Image
 import pytest
@@ -15,7 +15,7 @@ from labelformat.formats.yolov8 import (
 )
 from labelformat.model.bounding_box import BoundingBoxFormat
 from labelformat.model.category import Category
-from labelformat.model.object_detection import SingleObjectDetection
+from labelformat.model.multipolygon import MultiPolygon
 from labelformat.utils import ImageDimensionError
 
 
@@ -460,15 +460,30 @@ class TestYOLOv8ObjectDetectionInputLines:
         assert f"{tmp_path / 'labels' / 'labeled.txt'}, line 1: " in message
         assert reason_fragment in message
 
-    def test_object_detection__line_number_counts_blank_lines(
-        self, tmp_path: Path
+    @pytest.mark.parametrize(
+        "input_cls, content",
+        [
+            (YOLOv8ObjectDetectionInput, "\n0 .5 .5 .2 .2\n\n0 .5 .5\n"),
+            (
+                YOLOv8InstanceSegmentationInput,
+                "\n0 .1 .1 .5 .1 .5 .5\n\n7 .1 .1 .5 .1 .5 .5\n",
+            ),
+        ],
+    )
+    def test_read__line_number_counts_blank_lines(
+        self,
+        tmp_path: Path,
+        input_cls: Union[
+            Type[YOLOv8ObjectDetectionInput], Type[YOLOv8InstanceSegmentationInput]
+        ],
+        content: str,
     ) -> None:
         config_file = _make_dataset_with_background_image(
-            tmp_path=tmp_path, label_line="0 0.5 0.5 0.2 0.1\n\n  \n0\n"
+            tmp_path=tmp_path, label_line=content
         )
 
         with pytest.raises(YOLOLabelError) as exc_info:
-            _read_objects(YOLOv8ObjectDetectionInput, config_file)
+            _read_objects(input_cls, config_file)
 
         assert f"{tmp_path / 'labels' / 'labeled.txt'}, line 4: " in str(exc_info.value)
 
@@ -478,12 +493,16 @@ class TestYOLOv8ObjectDetectionInputLines:
             (YOLOv8ObjectDetectionInput, "0 nan 0.5 0.2 0.1"),
             (YOLOv8ObjectDetectionInput, "0 0.5 0.5 0.2 0.1 inf"),
             (YOLOv8ObjectDetectionInput, "0 0.5 0.5 -inf 0.1"),
+            (YOLOv8InstanceSegmentationInput, "0 0.1 0.1 0.5 0.1 0.5 0.5 nan"),
+            (YOLOv8InstanceSegmentationInput, "0 inf 0.1 0.5 0.1 0.5 0.5"),
         ],
     )
     def test_read__non_finite_value_raises(
         self,
         tmp_path: Path,
-        input_cls: Type[YOLOv8ObjectDetectionInput],
+        input_cls: Union[
+            Type[YOLOv8ObjectDetectionInput], Type[YOLOv8InstanceSegmentationInput]
+        ],
         line: str,
     ) -> None:
         config_file = _make_dataset_with_background_image(
@@ -539,9 +558,107 @@ class TestYOLOv8ObjectDetectionInputLines:
         assert isinstance(exc_info.value.__cause__, (OSError, UnicodeDecodeError))
 
 
+class TestYOLOv8InstanceSegmentationInputLines:
+    @pytest.mark.parametrize(
+        "line, expected_polygon, expected_confidence",
+        [
+            ("0 0.1 0.1 0.5 0.1 0.5 0.5", [(1, 2), (5, 2), (5, 10)], None),
+            ("0 0.1 0.1 0.5 0.1 0.5 0.5 0.9", [(1, 2), (5, 2), (5, 10)], 0.9),
+            ("0", [], None),
+            ("0 0.1 0.1", [(1, 2)], None),
+            ("0 0.1 0.1 0.5 0.1", [(1, 2), (5, 2)], None),
+            ("0 0.9", [], 0.9),
+            ("0 0.1 0.1 0.9", [(1, 2)], 0.9),
+            ("0 0.1 0.1 0.5 0.1 0.9", [(1, 2), (5, 2)], 0.9),
+            # A coordinate outside 0 to 1 is accepted.
+            ("0 1.005 0.1 0.5 0.1 0.5 0.5", [(10.05, 2), (5, 2), (5, 10)], None),
+            ("0 1.005 0.1 0.5 0.1 0.5 0.5 0.9", [(10.05, 2), (5, 2), (5, 10)], 0.9),
+        ],
+    )
+    def test_instance_segmentation__reads_line(
+        self,
+        tmp_path: Path,
+        line: str,
+        expected_polygon: List[Tuple[float, float]],
+        expected_confidence: float | None,
+    ) -> None:
+        config_file = _make_dataset_with_background_image(
+            tmp_path=tmp_path, label_line=f"{line}\n"
+        )
+
+        objects = _read_objects(YOLOv8InstanceSegmentationInput, config_file)
+
+        assert len(objects) == 1
+        segmentation = objects[0].segmentation
+        assert isinstance(segmentation, MultiPolygon)
+        (polygon,) = segmentation.polygons
+        assert len(polygon) == len(expected_polygon)
+        assert [value for point in polygon for value in point] == pytest.approx(
+            [value for point in expected_polygon for value in point]
+        )
+        assert objects[0].confidence == expected_confidence
+
+    @pytest.mark.parametrize(
+        "line, reason_fragment",
+        [
+            ("0 0.1 abc 0.5 0.1 0.5 0.5", "'abc' is not a finite number"),
+            ("7 0.1 0.1 0.5 0.1 0.5 0.5", "unknown class ID 7"),
+            ("0.0 0.1 0.1 0.5 0.1 0.5 0.5", "class ID '0.0' is not an integer"),
+            ("0 0.1 0.1 0.5 0.1 0.5 0.5 2", "confidence 2.0 is outside 0 to 1"),
+        ],
+    )
+    def test_instance_segmentation__malformed_line_raises(
+        self, tmp_path: Path, line: str, reason_fragment: str
+    ) -> None:
+        config_file = _make_dataset_with_background_image(
+            tmp_path=tmp_path, label_line=f"{line}\n"
+        )
+
+        with pytest.raises(YOLOLabelError) as exc_info:
+            _read_objects(YOLOv8InstanceSegmentationInput, config_file)
+
+        message = str(exc_info.value)
+        assert f"{tmp_path / 'labels' / 'labeled.txt'}, line 1: " in message
+        assert reason_fragment in message
+
+    def test_instance_segmentation__mixed_lines(self, tmp_path: Path) -> None:
+        config_file = _make_dataset_with_background_image(
+            tmp_path=tmp_path,
+            label_line="0 .1 .1 .5 .1 .5 .5\n0 .1 .1 .5 .1 .5 .5 0.9\n",
+        )
+
+        objects = _read_objects(YOLOv8InstanceSegmentationInput, config_file)
+
+        assert [obj.confidence for obj in objects] == [None, 0.9]
+
+    @pytest.mark.parametrize("content", [b"\xff\xfe\x00", None])
+    def test_instance_segmentation__unreadable_label_file_raises(
+        self, tmp_path: Path, content: bytes | None
+    ) -> None:
+        config_file = _make_dataset_with_background_image(
+            tmp_path=tmp_path, label_line=""
+        )
+        label_path = tmp_path / "labels" / "labeled.txt"
+        if content is None:
+            # A directory at the label path cannot be opened as a file.
+            label_path.unlink()
+            label_path.mkdir()
+        else:
+            label_path.write_bytes(content)
+
+        with pytest.raises(YOLOLabelError) as exc_info:
+            _read_objects(YOLOv8InstanceSegmentationInput, config_file)
+
+        message = str(exc_info.value)
+        assert message.startswith(f"{label_path}: cannot read label file: ")
+
+
 def _read_objects(
-    input_cls: Type[YOLOv8ObjectDetectionInput], config_file: Path
-) -> List[SingleObjectDetection]:
+    input_cls: Union[
+        Type[YOLOv8ObjectDetectionInput], Type[YOLOv8InstanceSegmentationInput]
+    ],
+    config_file: Path,
+) -> List[Any]:
     """Return the objects of labeled.jpg."""
     labels = input_cls(input_file=config_file, input_split="train").get_labels()
     (objects,) = [

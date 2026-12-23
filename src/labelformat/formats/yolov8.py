@@ -215,6 +215,21 @@ class YOLOv8ObjectDetectionInput(_YOLOv8BaseInput, ObjectDetectionInput):
 @cli_register(format="yolov8", task=Task.INSTANCE_SEGMENTATION)
 class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInput):
     def get_labels(self) -> Iterable[ImageInstanceSegmentation]:
+        """Read instance segmentation annotations from YOLOv8 format.
+
+        Each .txt annotation file contains one object per line in format:
+        <category_id> <x1> <y1> <x2> <y2> ... [<confidence>]
+        where coordinates are normalized to [0,1] range. An odd number of values
+        after the class ID means that the last one is the confidence, as written
+        for predictions, which must be in [0,1]. Blank lines are ignored.
+
+        Returns:
+            Iterator of ImageInstanceSegmentation containing the image metadata
+            and its object annotations with absolute pixel coordinates.
+
+        Raises:
+            YOLOLabelError: If a label file cannot be read or has a malformed line.
+        """
         category_id_to_category = {
             category.id: category for category in self.get_categories()
         }
@@ -229,28 +244,43 @@ class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInpu
                         f"Label file '{label_path}' for image '{image.filename}' does not exist. Skipping this image."
                     )
                 continue
-            with label_path.open() as file:
-                label_data = [line.split() for line in file if line.strip()]
 
-            objects = []
-            for row in label_data:
-                category_id, xy_points = row[0], row[1:]
-                xs = [float(x) * image.width for x in xy_points[::2]]
-                ys = [float(y) * image.height for y in xy_points[1::2]]
-                objects.append(
-                    SingleInstanceSegmentation(
-                        category=category_id_to_category[int(category_id)],
-                        segmentation=MultiPolygon(
-                            polygons=[
-                                list(zip(xs, ys)),
-                            ],
-                        ),
-                    )
-                )
             yield ImageInstanceSegmentation(
                 image=image,
-                objects=objects,
+                objects=self._read_segmentations(
+                    label_path=label_path,
+                    image=image,
+                    category_id_to_category=category_id_to_category,
+                ),
             )
+
+    def _read_segmentations(
+        self,
+        label_path: Path,
+        image: Image,
+        category_id_to_category: Dict[int, Category],
+    ) -> List[SingleInstanceSegmentation]:
+        """Read the objects of one label file."""
+        objects = []
+        for line_number, values in _read_label_lines(label_path):
+            category, numbers = _parse_label_line(
+                label_path, line_number, values, category_id_to_category
+            )
+            confidence = None
+            # Coordinates come in pairs, so an odd count ends with a confidence.
+            if len(numbers) % 2 == 1:
+                confidence = _check_confidence(label_path, line_number, numbers.pop())
+
+            xs = [x * image.width for x in numbers[::2]]
+            ys = [y * image.height for y in numbers[1::2]]
+            objects.append(
+                SingleInstanceSegmentation(
+                    category=category,
+                    segmentation=MultiPolygon(polygons=[list(zip(xs, ys))]),
+                    confidence=confidence,
+                )
+            )
+        return objects
 
 
 class _YOLOv8BaseOutput:
