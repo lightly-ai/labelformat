@@ -203,13 +203,15 @@ labelformat convert \
     --input-format coco \
     --input-file dataset/annotations/instances_train.json \
     --output-format yolov8 \
-    --output-folder dataset/yolov8_labels \
+    --output-file dataset/yolov8_labels/data.yaml \
     --output-split train
 ```
 
+**Confidence:** By default, the output has no confidence values. Add `--save-confidence` to write the confidence at the end of each line. Ultralytics can't train on files written this way. Objects without a confidence are written without one.
+
 **Step 3: Verify the Converted Annotations**
 
-After conversion, your dataset structure will be:
+Labelformat doesn't copy the images. Copy or link them into `images/` next to `data.yaml`. Your dataset structure will then be:
 ```
 dataset/
 ├── yolov8_labels/
