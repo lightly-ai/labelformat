@@ -261,6 +261,7 @@ The format implementation includes several safeguards:
     - Coordinates, dimensions and confidence must be finite numbers
   - Category IDs must exist in the category mapping
   - A confidence must be within `[0, 1]`
+  - In segmentation labels, an odd number of values after the class ID means that the last one is the confidence
 
 Example of a properly formatted label file, where the second line has a confidence:
 ```text
@@ -269,3 +270,5 @@ Example of a properly formatted label file, where the second line has a confiden
 ```
 
 Label files have no comment syntax. Coordinates and dimensions are expected to be within `[0, 1]`, but values outside this range are not rejected.
+
+Tracking output, which ends each line with a track ID, is not supported and may be read wrongly without an error.

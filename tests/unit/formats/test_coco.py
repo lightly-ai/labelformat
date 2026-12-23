@@ -211,7 +211,7 @@ class TestCOCOSingleInstanceSegmentation:
         # confidence comes before is_crowd, so a positional True must not be accepted.
         category = Category(id=0, name="cat")
         segmentation = MultiPolygon(polygons=[[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]])
-        with pytest.raises(TypeError):
+        with pytest.raises(TypeError, match="Confidence must be a float"):
             COCOSingleInstanceSegmentation(category, segmentation, True)
 
 
