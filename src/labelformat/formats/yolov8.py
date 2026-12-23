@@ -55,7 +55,7 @@ class _YOLOv8BaseInput:
         # Optional hook to tolerate unreadable images during folder scan.
         # Default None re-raises; see utils.get_images_from_folder.
         self.on_error: Optional[utils.OnImageErrorHook] = None
-        with self._config_file.open() as file:
+        with self._config_file.open(encoding="utf-8") as file:
             self._config_data = yaml.safe_load(file)
 
         if self._split not in self._config_data:

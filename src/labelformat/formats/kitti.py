@@ -77,7 +77,7 @@ class KittiObjectDetectionInput(ObjectDetectionInput):
                 )
 
             objects = []
-            with label_path.open() as file:
+            with label_path.open(encoding="utf-8") as file:
                 for line in file.readlines():
                     # Last 14 tokens are floats. The rest in the beginning is a label.
                     tokens = line.split(" ")
@@ -125,7 +125,7 @@ class KittiObjectDetectionOutput(ObjectDetectionOutput):
                 ".txt"
             )
             label_path.parent.mkdir(parents=True, exist_ok=True)
-            with label_path.open("w") as file:
+            with label_path.open("w", encoding="utf-8") as file:
                 for obj in image_label.objects:
                     left, top, right, bottom = obj.box.to_format(
                         format=BoundingBoxFormat.XYXY

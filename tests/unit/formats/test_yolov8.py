@@ -55,6 +55,16 @@ def config_file_factory(tmp_path: Path) -> Callable[[Union[YOLOv8Config, str]], 
 
 class Test_YOLOv8BaseInput:
     class Test_GetCategories:
+        def test_extracts_non_ascii_categories(self, tmp_path: Path) -> None:
+            config_file = tmp_path / "config.yaml"
+            config_file.write_text(
+                "path: .\ntrain: images\nnames:\n  0: Tür\n", encoding="utf-8"
+            )
+
+            input_obj = _YOLOv8BaseInput(input_file=config_file, input_split="train")
+
+            assert list(input_obj.get_categories()) == [Category(id=0, name="Tür")]
+
         def test_extracts_categories_from_dict_format(
             self,
             config_file_factory: Callable[[Union[YOLOv8Config, str]], Path],
