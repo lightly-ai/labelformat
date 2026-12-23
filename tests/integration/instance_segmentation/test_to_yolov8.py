@@ -62,9 +62,14 @@ def _assert_yolov8_labels_equal(
         if file1.is_dir():
             continue
         file2 = dir2 / file1.relative_to(dir1)
-        for line1, line2 in zip(file1.open(), file2.open()):
+        lines1 = file1.read_text().splitlines()
+        lines2 = file2.read_text().splitlines()
+        assert len(lines1) == len(lines2)
+        for line1, line2 in zip(lines1, lines2):
             parts1 = line1.split()
             parts2 = line2.split()
+            # The class ID plus pairs, so no confidence.
+            assert len(parts2) % 2 == 1
             assert parts1[0] == parts2[0], "labels do not match"
             polygon1 = [
                 (float(x), float(y)) for x, y in zip(parts1[1::2], parts1[2::2])

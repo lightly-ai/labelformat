@@ -41,3 +41,5 @@ labelformat convert \
 ```
 
 The converted output will be fully compatible with YOLOv26 training and inference pipelines.
+
+**Confidence:** By default, the output has no confidence values. Add `--save-confidence` to write the confidence at the end of each line. Ultralytics can't train on files written this way. Objects without a confidence are written without one.

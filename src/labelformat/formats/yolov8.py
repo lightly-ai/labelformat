@@ -336,14 +336,22 @@ class _YOLOv8BaseOutput:
             default="train",
             help="Split to use",
         )
+        parser.add_argument(
+            "--save-confidence",
+            action="store_true",
+            help="Write the confidence of each object that has one. Ultralytics "
+            "can't train on such files",
+        )
 
     def __init__(
         self,
         output_file: Path,
         output_split: str,
+        save_confidence: bool = False,
     ) -> None:
         self._output_file = output_file
         self._output_split = output_split
+        self._save_confidence = save_confidence
 
 
 @cli_register(format="yolov8", task=Task.OBJECT_DETECTION)
@@ -359,6 +367,7 @@ class YOLOv8ObjectDetectionOutput(_YOLOv8BaseOutput, ObjectDetectionOutput):
 
         # Write label files.
         labels_dir = self._output_file.parent / "labels"
+        missing_count = 0
         for label in label_input.get_labels():
             label_path = (labels_dir / label.image.filename).with_suffix(".txt")
             label_path.parent.mkdir(parents=True, exist_ok=True)
@@ -369,7 +378,14 @@ class YOLOv8ObjectDetectionOutput(_YOLOv8BaseOutput, ObjectDetectionOutput):
                     rcy = cy / label.image.height
                     rw = w / label.image.width
                     rh = h / label.image.height
-                    file.write(f"{obj.category.id} {rcx} {rcy} {rw} {rh}\n")
+                    line = f"{obj.category.id} {rcx} {rcy} {rw} {rh}"
+                    if self._save_confidence:
+                        if obj.confidence is None:
+                            missing_count += 1
+                        else:
+                            line += f" {float(obj.confidence)}"
+                    file.write(f"{line}\n")
+        _log_missing_confidences(count=missing_count)
 
 
 @cli_register(format="yolov8", task=Task.INSTANCE_SEGMENTATION)
@@ -385,6 +401,7 @@ class YOLOv8InstanceSegmentationOutput(_YOLOv8BaseOutput, InstanceSegmentationOu
 
         # Write label files.
         labels_dir = self._output_file.parent / "labels"
+        missing_count = 0
         for label in label_input.get_labels():
             label_path = (labels_dir / label.image.filename).with_suffix(".txt")
             label_path.parent.mkdir(parents=True, exist_ok=True)
@@ -394,6 +411,13 @@ class YOLOv8InstanceSegmentationOutput(_YOLOv8BaseOutput, InstanceSegmentationOu
                         raise ValueError(
                             f"YOLOv8 format only supports MultiPolygon segmentation."
                         )
+                    polygons = obj.segmentation.polygons
+                    if not polygons or not all(polygons):
+                        raise ValueError(
+                            f"Object of category '{obj.category.name}' in image "
+                            f"'{label.image.filename}' has an empty polygon, which "
+                            "can't be written in YOLO format."
+                        )
                     polygon = _multipolygon_to_polygon(multipolygon=obj.segmentation)
                     polygon_str = " ".join(
                         [
@@ -401,7 +425,14 @@ class YOLOv8InstanceSegmentationOutput(_YOLOv8BaseOutput, InstanceSegmentationOu
                             for x, y in polygon
                         ]
                     )
-                    file.write(f"{obj.category.id} {polygon_str}\n")
+                    line = f"{obj.category.id} {polygon_str}"
+                    if self._save_confidence:
+                        if obj.confidence is None:
+                            missing_count += 1
+                        else:
+                            line += f" {float(obj.confidence)}"
+                    file.write(f"{line}\n")
+        _log_missing_confidences(count=missing_count)
 
 
 def _save_dataset_yaml(
@@ -458,6 +489,15 @@ def _log_missing_label_files(first_label_paths: List[Path], count: int) -> None:
             f"{count} images have no label file and were skipped. "
             f"First {len(first_label_paths)}: "
             f"{', '.join(str(p) for p in first_label_paths)}"
+        )
+
+
+def _log_missing_confidences(count: int) -> None:
+    """Log one warning for the objects written without a confidence."""
+    if count > 0:
+        logger.warning(
+            f"{count} objects have no confidence and were written without one, "
+            "although save_confidence is set."
         )
 
 

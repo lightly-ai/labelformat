@@ -2,27 +2,56 @@ from __future__ import annotations
 
 import logging
 import os
+from argparse import ArgumentParser
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypedDict, Union
 
 import PIL.Image
 import pytest
 import yaml
+from pytest_mock import MockerFixture
 
 from labelformat.errors import YOLOLabelError
+from labelformat.formats.labelformat import LabelformatObjectDetectionInput
 from labelformat.formats.yolov8 import (
     YOLOv8InstanceSegmentationInput,
+    YOLOv8InstanceSegmentationOutput,
     YOLOv8ObjectDetectionInput,
+    YOLOv8ObjectDetectionOutput,
     _YOLOv8BaseInput,
 )
-from labelformat.model.bounding_box import BoundingBoxFormat
+from labelformat.model.bounding_box import BoundingBox, BoundingBoxFormat
 from labelformat.model.category import Category
-from labelformat.model.multipolygon import MultiPolygon
+from labelformat.model.image import Image
+from labelformat.model.instance_segmentation import (
+    ImageInstanceSegmentation,
+    InstanceSegmentationInput,
+    SingleInstanceSegmentation,
+)
+from labelformat.model.multipolygon import MultiPolygon, Point
+from labelformat.model.object_detection import (
+    ImageObjectDetection,
+    SingleObjectDetection,
+)
 from labelformat.utils import ImageDimensionError
 
 YOLOv8InputClass = Union[
     Type[YOLOv8ObjectDetectionInput], Type[YOLOv8InstanceSegmentationInput]
 ]
+
+YOLOv8OutputClass = Union[
+    Type[YOLOv8ObjectDetectionOutput], Type[YOLOv8InstanceSegmentationOutput]
+]
+
+_WRITERS: List[YOLOv8OutputClass] = [
+    YOLOv8ObjectDetectionOutput,
+    YOLOv8InstanceSegmentationOutput,
+]
+
+_CATEGORIES = [Category(id=0, name="cat"), Category(id=1, name="dog")]
+_IMAGE = Image(id=0, filename="image.jpg", width=100, height=200)
+_BOX = BoundingBox(xmin=10, ymin=20, xmax=30, ymax=40)
+_TRIANGLE: List[Point] = [(10, 20), (50, 20), (50, 100)]
 
 # Each reader with a good and a bad label line.
 _READERS_WITH_LINES = [
@@ -781,6 +810,384 @@ class TestYOLOv8ReadSummary:
             list(input_obj.get_labels())
 
         assert caplog.records == []
+
+
+class _ListInstanceSegmentationInput(InstanceSegmentationInput):
+    def __init__(
+        self,
+        categories: List[Category],
+        images: List[Image],
+        labels: List[ImageInstanceSegmentation],
+    ) -> None:
+        self._categories = categories
+        self._images = images
+        self._labels = labels
+
+    @staticmethod
+    def add_cli_arguments(parser: ArgumentParser) -> None:
+        raise ValueError("_ListInstanceSegmentationInput has no CLI arguments")
+
+    def get_categories(self) -> List[Category]:
+        return self._categories
+
+    def get_images(self) -> List[Image]:
+        return self._images
+
+    def get_labels(self) -> List[ImageInstanceSegmentation]:
+        return self._labels
+
+
+def _save_detections(
+    output_file: Path,
+    labels: List[ImageObjectDetection],
+    **output_kwargs: bool,
+) -> None:
+    YOLOv8ObjectDetectionOutput(
+        output_file=output_file, output_split="train", **output_kwargs
+    ).save(
+        label_input=LabelformatObjectDetectionInput(
+            categories=_CATEGORIES,
+            images=[label.image for label in labels],
+            labels=labels,
+        )
+    )
+
+
+def _save_segmentations(
+    output_file: Path,
+    labels: List[ImageInstanceSegmentation],
+    **output_kwargs: bool,
+) -> None:
+    YOLOv8InstanceSegmentationOutput(
+        output_file=output_file, output_split="train", **output_kwargs
+    ).save(
+        label_input=_ListInstanceSegmentationInput(
+            categories=_CATEGORIES,
+            images=[label.image for label in labels],
+            labels=labels,
+        )
+    )
+
+
+def _save_confidences(
+    output_cls: YOLOv8OutputClass,
+    output_file: Path,
+    confidences_per_image: List[List[Optional[float]]],
+    **output_kwargs: bool,
+) -> None:
+    """Write one image per entry, with one object of category 1 per confidence.
+
+    The first image is image.jpg, the next ones image1.jpg and so on.
+    """
+    images = [
+        Image(id=i, filename=f"image{i or ''}.jpg", width=100, height=200)
+        for i in range(len(confidences_per_image))
+    ]
+    if output_cls is YOLOv8ObjectDetectionOutput:
+        _save_detections(
+            output_file=output_file,
+            labels=[
+                ImageObjectDetection(
+                    image=image,
+                    objects=[
+                        SingleObjectDetection(
+                            category=_CATEGORIES[1], box=_BOX, confidence=c
+                        )
+                        for c in confidences
+                    ],
+                )
+                for image, confidences in zip(images, confidences_per_image)
+            ],
+            **output_kwargs,
+        )
+    else:
+        _save_segmentations(
+            output_file=output_file,
+            labels=[
+                ImageInstanceSegmentation(
+                    image=image,
+                    objects=[
+                        SingleInstanceSegmentation(
+                            category=_CATEGORIES[1],
+                            segmentation=MultiPolygon(polygons=[_TRIANGLE]),
+                            confidence=c,
+                        )
+                        for c in confidences
+                    ],
+                )
+                for image, confidences in zip(images, confidences_per_image)
+            ],
+            **output_kwargs,
+        )
+
+
+def _save_image(tmp_path: Path) -> None:
+    (tmp_path / "images").mkdir()
+    PIL.Image.new("RGB", (100, 200)).save(tmp_path / "images" / "image.jpg", "JPEG")
+
+
+def _writer_warnings(caplog: pytest.LogCaptureFixture) -> List[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "labelformat.formats.yolov8"
+        and record.levelno == logging.WARNING
+    ]
+
+
+class TestYOLOv8OutputSaveConfidence:
+    def test_object_detection__round_trip_keeps_confidence(
+        self, tmp_path: Path
+    ) -> None:
+        _save_image(tmp_path)
+        boxes = [
+            _BOX,
+            BoundingBox(xmin=0, ymin=0, xmax=100, ymax=200),
+            BoundingBox(xmin=40, ymin=60, xmax=45, ymax=90),
+        ]
+        confidences = [0.0, 1.0, 0.4]
+        _save_detections(
+            output_file=tmp_path / "data.yaml",
+            labels=[
+                ImageObjectDetection(
+                    image=_IMAGE,
+                    objects=[
+                        SingleObjectDetection(
+                            category=_CATEGORIES[1], box=box, confidence=c
+                        )
+                        for box, c in zip(boxes, confidences)
+                    ],
+                )
+            ],
+            save_confidence=True,
+        )
+
+        input_obj = YOLOv8ObjectDetectionInput(
+            input_file=tmp_path / "data.yaml", input_split="train"
+        )
+        (label,) = input_obj.get_labels()
+
+        assert list(input_obj.get_categories()) == _CATEGORIES
+        assert [obj.category for obj in label.objects] == [_CATEGORIES[1]] * 3
+        for obj, box in zip(label.objects, boxes):
+            assert obj.box.to_format(BoundingBoxFormat.XYXY) == pytest.approx(
+                box.to_format(BoundingBoxFormat.XYXY)
+            )
+        assert [obj.confidence for obj in label.objects] == confidences
+
+    def test_instance_segmentation__round_trip_keeps_confidence(
+        self, tmp_path: Path
+    ) -> None:
+        _save_image(tmp_path)
+        polygons: List[List[Point]] = [_TRIANGLE, [(10, 20), (50, 20)], [(30, 40)]]
+        confidences = [0.0, 1.0, 0.4]
+        _save_segmentations(
+            output_file=tmp_path / "data.yaml",
+            labels=[
+                ImageInstanceSegmentation(
+                    image=_IMAGE,
+                    objects=[
+                        SingleInstanceSegmentation(
+                            category=_CATEGORIES[1],
+                            segmentation=MultiPolygon(polygons=[polygon]),
+                            confidence=c,
+                        )
+                        for polygon, c in zip(polygons, confidences)
+                    ],
+                )
+            ],
+            save_confidence=True,
+        )
+
+        input_obj = YOLOv8InstanceSegmentationInput(
+            input_file=tmp_path / "data.yaml", input_split="train"
+        )
+        (label,) = input_obj.get_labels()
+
+        assert list(input_obj.get_categories()) == _CATEGORIES
+        assert [obj.category for obj in label.objects] == [_CATEGORIES[1]] * 3
+        for obj, polygon in zip(label.objects, polygons):
+            assert isinstance(obj.segmentation, MultiPolygon)
+            (read_polygon,) = obj.segmentation.polygons
+            closed_polygon = polygon + polygon[:1]
+            assert len(read_polygon) == len(closed_polygon)
+            assert [v for point in read_polygon for v in point] == pytest.approx(
+                [v for point in closed_polygon for v in point]
+            )
+        assert [obj.confidence for obj in label.objects] == confidences
+
+    def test_object_detection__save_confidence_writes_last_value(
+        self, tmp_path: Path
+    ) -> None:
+        _save_confidences(
+            output_cls=YOLOv8ObjectDetectionOutput,
+            output_file=tmp_path / "data.yaml",
+            confidences_per_image=[[0.4]],
+            save_confidence=True,
+        )
+
+        content = (tmp_path / "labels" / "image.txt").read_text()
+        assert content.endswith(" 0.4\n")
+        assert len(content.split()) == 6
+
+    @pytest.mark.parametrize("output_cls", _WRITERS)
+    def test_save_confidence__missing_confidence_written_without_one(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        output_cls: YOLOv8OutputClass,
+    ) -> None:
+        _save_image(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger="labelformat.formats.yolov8"):
+            _save_confidences(
+                output_cls=output_cls,
+                output_file=tmp_path / "data.yaml",
+                confidences_per_image=[[0.4, None]],
+                save_confidence=True,
+            )
+
+        (message,) = _writer_warnings(caplog)
+        assert "1" in message
+        second_line = (tmp_path / "labels" / "image.txt").read_text().splitlines()[1]
+        if output_cls is YOLOv8ObjectDetectionOutput:
+            assert len(second_line.split()) == 5
+            input_cls: YOLOv8InputClass = YOLOv8ObjectDetectionInput
+        else:
+            assert len(second_line.split()) % 2 == 1
+            input_cls = YOLOv8InstanceSegmentationInput
+        (label,) = input_cls(
+            input_file=tmp_path / "data.yaml", input_split="train"
+        ).get_labels()
+        assert [obj.confidence for obj in label.objects] == [0.4, None]
+
+    @pytest.mark.parametrize("output_cls", _WRITERS)
+    def test_save_confidence__one_warning_for_many_missing(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+        output_cls: YOLOv8OutputClass,
+    ) -> None:
+        label_paths = [
+            tmp_path / "labels" / "image.txt",
+            tmp_path / "labels" / "image1.txt",
+        ]
+        warnings: List[Tuple[str, bool]] = []
+        mocker.patch.object(
+            logging.getLogger("labelformat.formats.yolov8"),
+            "warning",
+            side_effect=lambda message: warnings.append(
+                (message, all(path.exists() for path in label_paths))
+            ),
+        )
+
+        _save_confidences(
+            output_cls=output_cls,
+            output_file=tmp_path / "data.yaml",
+            confidences_per_image=[[None, 0.4], [None, None]],
+            save_confidence=True,
+        )
+
+        ((message, label_files_exist),) = warnings
+        assert "3" in message
+        assert label_files_exist
+
+    @pytest.mark.parametrize("output_cls", _WRITERS)
+    def test_save_confidence__no_warning_when_all_have_confidence(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        output_cls: YOLOv8OutputClass,
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger="labelformat.formats.yolov8"):
+            _save_confidences(
+                output_cls=output_cls,
+                output_file=tmp_path / "data.yaml",
+                confidences_per_image=[[0.0, 0.4], [1.0]],
+                save_confidence=True,
+            )
+
+        assert _writer_warnings(caplog) == []
+
+    @pytest.mark.parametrize("output_kwargs", [{}, {"save_confidence": False}])
+    @pytest.mark.parametrize(
+        "output_cls, expected",
+        [
+            (YOLOv8ObjectDetectionOutput, "1 0.2 0.15 0.2 0.1\n"),
+            (
+                YOLOv8InstanceSegmentationOutput,
+                "1 0.1 0.1 0.5 0.1 0.5 0.5 0.1 0.1\n",
+            ),
+        ],
+    )
+    def test_default__writes_label_file_as_today(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        output_cls: YOLOv8OutputClass,
+        expected: str,
+        output_kwargs: Dict[str, bool],
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger="labelformat.formats.yolov8"):
+            _save_confidences(
+                output_cls=output_cls,
+                output_file=tmp_path / "data.yaml",
+                confidences_per_image=[[0.4]],
+                **output_kwargs,
+            )
+
+        assert (tmp_path / "labels" / "image.txt").read_text() == expected
+        assert _writer_warnings(caplog) == []
+
+    @pytest.mark.parametrize("save_confidence", [True, False])
+    @pytest.mark.parametrize(
+        "segmentation",
+        [
+            MultiPolygon(polygons=[[]]),
+            MultiPolygon(polygons=[]),
+            MultiPolygon(polygons=[_TRIANGLE, []]),
+        ],
+    )
+    def test_write__empty_polygon_raises(
+        self,
+        tmp_path: Path,
+        segmentation: MultiPolygon,
+        save_confidence: bool,
+    ) -> None:
+        labels = [
+            ImageInstanceSegmentation(
+                image=_IMAGE,
+                objects=[
+                    SingleInstanceSegmentation(
+                        category=_CATEGORIES[1], segmentation=segmentation
+                    )
+                ],
+            )
+        ]
+
+        with pytest.raises(ValueError) as exc_info:
+            _save_segmentations(
+                output_file=tmp_path / "data.yaml",
+                labels=labels,
+                save_confidence=save_confidence,
+            )
+
+        message = str(exc_info.value)
+        assert "image.jpg" in message
+        assert "dog" in message
+        assert "empty polygon" in message
+
+    def test_object_detection__save_confidence_bool_written_as_number(
+        self, tmp_path: Path
+    ) -> None:
+        _save_confidences(
+            output_cls=YOLOv8ObjectDetectionOutput,
+            output_file=tmp_path / "data.yaml",
+            confidences_per_image=[[True]],
+            save_confidence=True,
+        )
+
+        assert (tmp_path / "labels" / "image.txt").read_text().endswith(" 1.0\n")
 
 
 def _make_dataset_with_labels(tmp_path: Path, labels: Dict[str, Optional[str]]) -> Path:
