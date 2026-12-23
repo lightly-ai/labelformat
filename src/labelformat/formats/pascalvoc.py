@@ -56,7 +56,7 @@ class PascalVOCObjectDetectionInput(ObjectDetectionInput):
         category_name_to_category = {cat.name: cat for cat in self._categories}
 
         image_id = 0
-        for xml_path in self._input_folder.glob("*.xml"):
+        for xml_path in self._input_folder.rglob("*.xml"):
             xml_root = ET.parse(xml_path).getroot()
 
             try:
@@ -107,6 +107,7 @@ class PascalVOCObjectDetectionOutput(ObjectDetectionOutput):
             label_path = (self._output_folder / label.image.filename).with_suffix(
                 ".xml"
             )
+            label_path.parent.mkdir(parents=True, exist_ok=True)
             xml_tree.write(label_path)
 
 
