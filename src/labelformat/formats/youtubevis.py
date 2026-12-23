@@ -55,7 +55,7 @@ class _YouTubeVISBaseInput:
         )
 
     def __init__(self, input_file: Path) -> None:
-        with input_file.open() as file:
+        with input_file.open(encoding="utf-8") as file:
             self._data = json.load(file)
 
     def get_categories(self) -> Iterable[Category]:

@@ -82,7 +82,7 @@ class LabelboxObjectDetectionInput(ObjectDetectionInput):
     def get_labels(self) -> Iterable[ImageObjectDetection]:
         category_name_to_category = {cat.name: cat for cat in self._categories}
 
-        with self._input_file.open() as file:
+        with self._input_file.open(encoding="utf-8") as file:
             image_id = 0
             for line in file:
                 data_row = json.loads(line)
