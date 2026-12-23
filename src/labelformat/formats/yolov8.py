@@ -194,16 +194,23 @@ class YOLOv8ObjectDetectionInput(_YOLOv8BaseInput, ObjectDetectionInput):
             num_values = len(values) - 1
             if num_values not in (4, 5):
                 raise _label_error(
-                    label_path,
-                    line_number,
-                    f"expected 4 or 5 values after the class ID, got {num_values}",
+                    label_path=label_path,
+                    line_number=line_number,
+                    reason=f"expected 4 or 5 values after the class ID, got {num_values}",
                 )
             category, numbers = _parse_label_line(
-                label_path, line_number, values, category_id_to_category
+                label_path=label_path,
+                line_number=line_number,
+                values=values,
+                category_id_to_category=category_id_to_category,
             )
             confidence = None
             if len(numbers) == 5:
-                confidence = _check_confidence(label_path, line_number, numbers[4])
+                confidence = _check_confidence(
+                    label_path=label_path,
+                    line_number=line_number,
+                    confidence=numbers[4],
+                )
 
             rcx, rcy, rw, rh = numbers[:4]
             objects.append(
@@ -288,12 +295,19 @@ class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInpu
         objects = []
         for line_number, values in lines:
             category, numbers = _parse_label_line(
-                label_path, line_number, values, category_id_to_category
+                label_path=label_path,
+                line_number=line_number,
+                values=values,
+                category_id_to_category=category_id_to_category,
             )
             confidence = None
             # Coordinates come in pairs, so an odd count ends with a confidence.
             if len(numbers) % 2 == 1:
-                confidence = _check_confidence(label_path, line_number, numbers.pop())
+                confidence = _check_confidence(
+                    label_path=label_path,
+                    line_number=line_number,
+                    confidence=numbers.pop(),
+                )
 
             xs = [x * image.width for x in numbers[::2]]
             ys = [y * image.height for y in numbers[1::2]]
@@ -482,10 +496,16 @@ def _parse_label_line(
         category_id = int(values[0])
     except ValueError:
         raise _label_error(
-            label_path, line_number, f"class ID '{values[0]}' is not an integer"
+            label_path=label_path,
+            line_number=line_number,
+            reason=f"class ID '{values[0]}' is not an integer",
         ) from None
     if category_id not in category_id_to_category:
-        raise _label_error(label_path, line_number, f"unknown class ID {category_id}")
+        raise _label_error(
+            label_path=label_path,
+            line_number=line_number,
+            reason=f"unknown class ID {category_id}",
+        )
 
     numbers = []
     for value in values[1:]:
@@ -495,7 +515,9 @@ def _parse_label_line(
             number = math.nan
         if not math.isfinite(number):
             raise _label_error(
-                label_path, line_number, f"'{value}' is not a finite number"
+                label_path=label_path,
+                line_number=line_number,
+                reason=f"'{value}' is not a finite number",
             )
         numbers.append(number)
     return category_id_to_category[category_id], numbers
@@ -504,7 +526,9 @@ def _parse_label_line(
 def _check_confidence(label_path: Path, line_number: int, confidence: float) -> float:
     if not 0 <= confidence <= 1:
         raise _label_error(
-            label_path, line_number, f"confidence {confidence} is outside 0 to 1"
+            label_path=label_path,
+            line_number=line_number,
+            reason=f"confidence {confidence} is outside 0 to 1",
         )
     return confidence
 
