@@ -218,7 +218,7 @@ labelformat convert \
 
 **Step 3: Verify the Converted Annotations**
 
-After conversion, your dataset structure will be:
+Labelformat doesn't copy the images. Copy or link them into `images/` next to `data.yaml`. Your dataset structure will then be:
 ```
 dataset/
 ├── yolov10_labels/

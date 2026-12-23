@@ -1048,7 +1048,7 @@ class TestYOLOv8OutputSaveConfidence:
             )
 
         (message,) = _writer_warnings(caplog)
-        assert "1" in message
+        assert message.startswith("1 objects have no confidence")
         second_line = (tmp_path / "labels" / "image.txt").read_text().splitlines()[1]
         if output_cls is YOLOv8ObjectDetectionOutput:
             assert len(second_line.split()) == 5
@@ -1089,7 +1089,7 @@ class TestYOLOv8OutputSaveConfidence:
         )
 
         ((message, label_files_exist),) = warnings
-        assert "3" in message
+        assert message.startswith("3 objects have no confidence")
         assert label_files_exist
 
     @pytest.mark.parametrize("output_cls", _WRITERS)
