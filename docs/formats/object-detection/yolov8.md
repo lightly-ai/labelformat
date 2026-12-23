@@ -246,8 +246,8 @@ Contents of `image1.txt`:
 The format implementation includes several safeguards:
 
 - **Missing Label Files:**
-  - Warning is logged if a label file doesn't exist for an image
-  - Image is skipped from processing
+  - Image is skipped from processing, unless `--include-images-without-label-file` is set
+  - One warning at the end gives the number of skipped images and the first 5 missing label files
   
 - **File Access Issues:**
   - The import fails if a label file cannot be read, for example because of permissions, other OS issues or bytes that are not valid UTF-8

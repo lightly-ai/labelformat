@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Tuple, Type, TypedDict, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypedDict, Union
 
 import PIL.Image
 import pytest
@@ -17,6 +18,20 @@ from labelformat.model.bounding_box import BoundingBoxFormat
 from labelformat.model.category import Category
 from labelformat.model.multipolygon import MultiPolygon
 from labelformat.utils import ImageDimensionError
+
+YOLOv8InputClass = Union[
+    Type[YOLOv8ObjectDetectionInput], Type[YOLOv8InstanceSegmentationInput]
+]
+
+# Each reader with a good and a bad label line.
+_READERS_WITH_LINES = [
+    (YOLOv8ObjectDetectionInput, "0 .5 .5 .2 .2\n", "0 .5 .5\n"),
+    (
+        YOLOv8InstanceSegmentationInput,
+        "0 .1 .1 .5 .1 .5 .5\n",
+        "7 .1 .1 .5 .1 .5 .5\n",
+    ),
+]
 
 
 class YOLOv8Config(TypedDict, total=False):
@@ -473,9 +488,7 @@ class TestYOLOv8ObjectDetectionInputLines:
     def test_read__line_number_counts_blank_lines(
         self,
         tmp_path: Path,
-        input_cls: Union[
-            Type[YOLOv8ObjectDetectionInput], Type[YOLOv8InstanceSegmentationInput]
-        ],
+        input_cls: YOLOv8InputClass,
         content: str,
     ) -> None:
         config_file = _make_dataset_with_background_image(
@@ -500,9 +513,7 @@ class TestYOLOv8ObjectDetectionInputLines:
     def test_read__non_finite_value_raises(
         self,
         tmp_path: Path,
-        input_cls: Union[
-            Type[YOLOv8ObjectDetectionInput], Type[YOLOv8InstanceSegmentationInput]
-        ],
+        input_cls: YOLOv8InputClass,
         line: str,
     ) -> None:
         config_file = _make_dataset_with_background_image(
@@ -653,10 +664,113 @@ class TestYOLOv8InstanceSegmentationInputLines:
         assert message.startswith(f"{label_path}: cannot read label file: ")
 
 
+@pytest.mark.parametrize("input_cls, good_line, bad_line", _READERS_WITH_LINES)
+def test_read__bad_file_among_good_raises(
+    tmp_path: Path, input_cls: YOLOv8InputClass, good_line: str, bad_line: str
+) -> None:
+    config_file = _make_dataset_with_labels(
+        tmp_path=tmp_path,
+        labels={"a": good_line, "b": good_line + bad_line, "c": good_line},
+    )
+    input_obj = input_cls(input_file=config_file, input_split="train")
+
+    with pytest.raises(YOLOLabelError, match="line 2:"):
+        list(input_obj.get_labels())
+
+
+@pytest.mark.parametrize("input_cls, good_line, bad_line", _READERS_WITH_LINES)
+class TestYOLOv8ReadSummary:
+    def test_summary__missing_label_files(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        input_cls: YOLOv8InputClass,
+        good_line: str,
+        bad_line: str,
+    ) -> None:
+        labels: Dict[str, Optional[str]] = {f"img{i}": None for i in range(7)}
+        labels["good"] = good_line
+        config_file = _make_dataset_with_labels(tmp_path=tmp_path, labels=labels)
+        input_obj = input_cls(input_file=config_file, input_split="train")
+        missing_paths = [
+            str((tmp_path / "labels" / image.filename).with_suffix(".txt"))
+            for image in input_obj.get_images()
+            if image.filename != "good.jpg"
+        ]
+
+        with caplog.at_level(logging.WARNING, logger="labelformat.formats.yolov8"):
+            list(input_obj.get_labels())
+
+        (record,) = caplog.records
+        assert record.levelno == logging.WARNING
+        message = record.getMessage()
+        assert message.startswith("7 images have no label file")
+        assert ", ".join(missing_paths[:5]) in message
+        assert not any(path in message for path in missing_paths[5:])
+
+    def test_summary__missing_label_files_included(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        input_cls: YOLOv8InputClass,
+        good_line: str,
+        bad_line: str,
+    ) -> None:
+        labels: Dict[str, Optional[str]] = {f"img{i}": None for i in range(7)}
+        labels["good"] = good_line
+        config_file = _make_dataset_with_labels(tmp_path=tmp_path, labels=labels)
+        input_obj = input_cls(
+            input_file=config_file,
+            input_split="train",
+            include_images_without_label_file=True,
+        )
+
+        with caplog.at_level(logging.WARNING, logger="labelformat.formats.yolov8"):
+            list(input_obj.get_labels())
+
+        assert caplog.records == []
+
+    def test_summary__nothing_to_report(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        input_cls: YOLOv8InputClass,
+        good_line: str,
+        bad_line: str,
+    ) -> None:
+        config_file = _make_dataset_with_labels(
+            tmp_path=tmp_path, labels={"a": good_line, "b": good_line}
+        )
+        input_obj = input_cls(input_file=config_file, input_split="train")
+
+        with caplog.at_level(logging.WARNING, logger="labelformat.formats.yolov8"):
+            list(input_obj.get_labels())
+
+        assert caplog.records == []
+
+
+def _make_dataset_with_labels(tmp_path: Path, labels: Dict[str, Optional[str]]) -> Path:
+    """Create a YOLOv8 dataset with one image per entry and a label file for each
+    entry that is not None.
+    """
+    images_dir = tmp_path / "images"
+    labels_dir = tmp_path / "labels"
+    images_dir.mkdir()
+    labels_dir.mkdir()
+    for stem, content in labels.items():
+        PIL.Image.new("RGB", (10, 20)).save(images_dir / f"{stem}.jpg", "JPEG")
+        if content is not None:
+            (labels_dir / f"{stem}.txt").write_text(content)
+
+    config: YOLOv8Config = {"train": "images", "names": ["person"]}
+    config_file = tmp_path / "data.yaml"
+    with config_file.open("w") as f:
+        yaml.safe_dump(config, f)
+    return config_file
+
+
 def _read_objects(
-    input_cls: Union[
-        Type[YOLOv8ObjectDetectionInput], Type[YOLOv8InstanceSegmentationInput]
-    ],
+    input_cls: YOLOv8InputClass,
     config_file: Path,
 ) -> List[Any]:
     """Return the objects of labeled.jpg."""

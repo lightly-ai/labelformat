@@ -139,26 +139,32 @@ class YOLOv8ObjectDetectionInput(_YOLOv8BaseInput, ObjectDetectionInput):
         where coordinates are normalized to [0,1] range. The optional confidence,
         as written for predictions, must be in [0,1]. Blank lines are ignored.
 
+        Images without a label file are skipped and reported in one warning at
+        the end, unless include_images_without_label_file is set.
+
         Returns:
             Iterator of ImageObjectDetection containing the image metadata
             and its object annotations with absolute pixel coordinates.
 
         Raises:
             YOLOLabelError: If a label file cannot be read or has a malformed line.
+                The message names the file and, for a malformed line, the line.
         """
         category_id_to_category = {
             category.id: category for category in self.get_categories()
         }
         labels_dir = self._labels_dir()
+        missing_count = 0
+        first_missing_paths: List[Path] = []
         for image in self.get_images():
             label_path = (labels_dir / image.filename).with_suffix(".txt")
             if not label_path.exists():
                 if self._include_images_without_label_file:
                     yield ImageObjectDetection(image=image, objects=[])
                 else:
-                    logger.warning(
-                        f"Label file '{label_path}' for image '{image.filename}' does not exist. Skipping this image."
-                    )
+                    missing_count += 1
+                    if len(first_missing_paths) < 5:
+                        first_missing_paths.append(label_path)
                 continue
 
             yield ImageObjectDetection(
@@ -169,6 +175,9 @@ class YOLOv8ObjectDetectionInput(_YOLOv8BaseInput, ObjectDetectionInput):
                     category_id_to_category=category_id_to_category,
                 ),
             )
+        _log_missing_label_files(
+            first_label_paths=first_missing_paths, count=missing_count
+        )
 
     def _read_detections(
         self,
@@ -223,26 +232,32 @@ class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInpu
         after the class ID means that the last one is the confidence, as written
         for predictions, which must be in [0,1]. Blank lines are ignored.
 
+        Images without a label file are skipped and reported in one warning at
+        the end, unless include_images_without_label_file is set.
+
         Returns:
             Iterator of ImageInstanceSegmentation containing the image metadata
             and its object annotations with absolute pixel coordinates.
 
         Raises:
             YOLOLabelError: If a label file cannot be read or has a malformed line.
+                The message names the file and, for a malformed line, the line.
         """
         category_id_to_category = {
             category.id: category for category in self.get_categories()
         }
         labels_dir = self._labels_dir()
+        missing_count = 0
+        first_missing_paths: List[Path] = []
         for image in self.get_images():
             label_path = (labels_dir / image.filename).with_suffix(".txt")
             if not label_path.exists():
                 if self._include_images_without_label_file:
                     yield ImageInstanceSegmentation(image=image, objects=[])
                 else:
-                    logger.warning(
-                        f"Label file '{label_path}' for image '{image.filename}' does not exist. Skipping this image."
-                    )
+                    missing_count += 1
+                    if len(first_missing_paths) < 5:
+                        first_missing_paths.append(label_path)
                 continue
 
             yield ImageInstanceSegmentation(
@@ -253,6 +268,9 @@ class YOLOv8InstanceSegmentationInput(_YOLOv8BaseInput, InstanceSegmentationInpu
                     category_id_to_category=category_id_to_category,
                 ),
             )
+        _log_missing_label_files(
+            first_label_paths=first_missing_paths, count=missing_count
+        )
 
     def _read_segmentations(
         self,
@@ -411,6 +429,16 @@ def _multipolygon_to_polygon(
         out_polygon.append(polygon[0])
 
     return out_polygon
+
+
+def _log_missing_label_files(first_label_paths: List[Path], count: int) -> None:
+    """Log one warning for the images skipped for lack of a label file."""
+    if count > 0:
+        logger.warning(
+            f"{count} images have no label file and were skipped. "
+            f"First {len(first_label_paths)}: "
+            f"{', '.join(str(p) for p in first_label_paths)}"
+        )
 
 
 def _read_label_lines(label_path: Path) -> List[Tuple[int, List[str]]]:
