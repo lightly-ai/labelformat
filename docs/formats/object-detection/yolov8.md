@@ -16,10 +16,11 @@ The **YOLOv8 detection format** remains consistent with previous versions (v5-v8
   For every image in your dataset, there exists a corresponding `.txt` file containing annotation data.
 
 - **Object Representation:**  
-  Each line in the text file represents a single object detected within the image, following the format: `<class_id> <x_center> <y_center> <width> <height>`  
+  Each line in the text file represents a single object detected within the image, following the format: `<class_id> <x_center> <y_center> <width> <height> [<confidence>]`  
     - **`<class_id>` (Integer):**   An integer representing the object's class.
     - **`<x_center>` and `<y_center>` (Float):** The normalized coordinates of the object's center relative to the image's width and    height.
     - **`<width>` and `<height>` (Float):** The normalized width and height of the bounding box encompassing the object.
+    - **`<confidence>` (Float, optional):** The score of a predicted object, from `0.0` to `1.0`. Predictions may have it after the box.
 
 - **Normalization of Values:**  
   All coordinate and size values are normalized to a range between `0.0` and `1.0`.  
@@ -249,19 +250,22 @@ The format implementation includes several safeguards:
   - Image is skipped from processing
   
 - **File Access Issues:**
-  - Errors are logged if label files cannot be read due to permissions or other OS issues
-  - Affected images are skipped from processing
+  - The import fails if a label file cannot be read, for example because of permissions, other OS issues or bytes that are not valid UTF-8
+  - The error names the file
 
 - **Label Format Validation:**
-  - Each line must contain exactly 5 space-separated values
-  - Invalid lines are logged as warnings and skipped
+  - Each non-blank line must contain a class ID followed by 4 values, or by 5 if it has a confidence
+  - An invalid line fails the import with an error that names the file and line number
   - All values must be convertible to appropriate types:
     - Category ID must be a valid integer
-    - Coordinates and dimensions must be valid floats
+    - Coordinates, dimensions and confidence must be finite numbers
   - Category IDs must exist in the category mapping
+  - A confidence must be within `[0, 1]`
 
-Example of a properly formatted label file:
+Example of a properly formatted label file, where the second line has a confidence:
 ```text
-0 0.716797 0.395833 0.216406 0.147222  # Each line must have exactly 5 space-separated values
-1 0.687500 0.379167 0.255208 0.175000  # All values must be valid numbers within [0,1] range
-``` 
+0 0.716797 0.395833 0.216406 0.147222
+1 0.687500 0.379167 0.255208 0.175000 0.87
+```
+
+Label files have no comment syntax. Coordinates and dimensions are expected to be within `[0, 1]`, but values outside this range are not rejected.

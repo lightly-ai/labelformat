@@ -1,12 +1,14 @@
 import logging
+import math
 from argparse import ArgumentParser
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
 import yaml
 
 from labelformat import utils
 from labelformat.cli.registry import Task, cli_register
+from labelformat.errors import YOLOLabelError
 from labelformat.model.bounding_box import BoundingBox, BoundingBoxFormat
 from labelformat.model.category import Category
 from labelformat.model.image import Image
@@ -125,19 +127,24 @@ class YOLOv8ObjectDetectionInput(_YOLOv8BaseInput, ObjectDetectionInput):
     Reads object detection annotations from a YOLOv8 dataset structure:
     - data.yaml: Contains dataset configuration and category mapping
     - images/: Contains input images
-    - labels/: Contains annotation .txt files with normalized coordinates
+    - labels/: Contains annotation .txt files with normalized coordinates and an
+      optional confidence per object
     """
 
     def get_labels(self) -> Iterable[ImageObjectDetection]:
         """Read object detection annotations from YOLOv8 format.
 
         Each .txt annotation file contains one object per line in format:
-        <category_id> <center_x> <center_y> <width> <height>
-        where coordinates are normalized to [0,1] range.
+        <category_id> <center_x> <center_y> <width> <height> [<confidence>]
+        where coordinates are normalized to [0,1] range. The optional confidence,
+        as written for predictions, must be in [0,1]. Blank lines are ignored.
 
         Returns:
             Iterator of ImageObjectDetection containing the image metadata
             and its object annotations with absolute pixel coordinates.
+
+        Raises:
+            YOLOLabelError: If a label file cannot be read or has a malformed line.
         """
         category_id_to_category = {
             category.id: category for category in self.get_categories()
@@ -154,53 +161,55 @@ class YOLOv8ObjectDetectionInput(_YOLOv8BaseInput, ObjectDetectionInput):
                     )
                 continue
 
-            try:
-                with label_path.open() as file:
-                    label_data = [line.strip().split() for line in file if line.strip()]
-            except OSError as e:
-                logger.error(
-                    f"Failed to access label file '{label_path}' for image '{image.filename}': {e}"
-                )
-                continue
-            except ValueError as e:
-                logger.error(
-                    f"Error reading contents of label file '{label_path}' for image '{image.filename}': {e}"
-                )
-                continue
-
-            objects = []
-            for entry in label_data:
-                if len(entry) != 5:
-                    logger.warning(
-                        f"Invalid label format in file '{label_path}' for image '{image.filename}'. Skipping this annotation."
-                    )
-                    continue
-
-                try:
-                    category_id, rcx, rcy, rw, rh = entry
-                    cx = float(rcx) * image.width
-                    cy = float(rcy) * image.height
-                    w = float(rw) * image.width
-                    h = float(rh) * image.height
-                    objects.append(
-                        SingleObjectDetection(
-                            category=category_id_to_category[int(category_id)],
-                            box=BoundingBox.from_format(
-                                bbox=[cx, cy, w, h],
-                                format=BoundingBoxFormat.CXCYWH,
-                            ),
-                        )
-                    )
-                except (ValueError, KeyError) as e:
-                    logger.error(
-                        f"Error processing annotation in file '{label_path}' for image '{image.filename}': {e}"
-                    )
-                    continue
-
             yield ImageObjectDetection(
                 image=image,
-                objects=objects,
+                objects=self._read_detections(
+                    label_path=label_path,
+                    image=image,
+                    category_id_to_category=category_id_to_category,
+                ),
             )
+
+    def _read_detections(
+        self,
+        label_path: Path,
+        image: Image,
+        category_id_to_category: Dict[int, Category],
+    ) -> List[SingleObjectDetection]:
+        """Read the objects of one label file."""
+        objects = []
+        for line_number, values in _read_label_lines(label_path):
+            num_values = len(values) - 1
+            if num_values not in (4, 5):
+                raise _label_error(
+                    label_path,
+                    line_number,
+                    f"expected 4 or 5 values after the class ID, got {num_values}",
+                )
+            category, numbers = _parse_label_line(
+                label_path, line_number, values, category_id_to_category
+            )
+            confidence = None
+            if len(numbers) == 5:
+                confidence = _check_confidence(label_path, line_number, numbers[4])
+
+            rcx, rcy, rw, rh = numbers[:4]
+            objects.append(
+                SingleObjectDetection(
+                    category=category,
+                    box=BoundingBox.from_format(
+                        bbox=[
+                            rcx * image.width,
+                            rcy * image.height,
+                            rw * image.width,
+                            rh * image.height,
+                        ],
+                        format=BoundingBoxFormat.CXCYWH,
+                    ),
+                    confidence=confidence,
+                )
+            )
+        return objects
 
 
 @cli_register(format="yolov8", task=Task.INSTANCE_SEGMENTATION)
@@ -372,3 +381,64 @@ def _multipolygon_to_polygon(
         out_polygon.append(polygon[0])
 
     return out_polygon
+
+
+def _read_label_lines(label_path: Path) -> List[Tuple[int, List[str]]]:
+    """Read a label file into (line number, values) pairs, skipping blank lines.
+
+    Line numbers start at 1 and count blank lines.
+    """
+    try:
+        # utf-8-sig drops the byte order mark that some Windows tools add.
+        with label_path.open(encoding="utf-8-sig") as file:
+            return [
+                (line_number, line.split())
+                for line_number, line in enumerate(file, start=1)
+                if line.strip()
+            ]
+    except (OSError, UnicodeDecodeError) as error:
+        raise YOLOLabelError(
+            f"{label_path}: cannot read label file: {error}"
+        ) from error
+
+
+def _parse_label_line(
+    label_path: Path,
+    line_number: int,
+    values: List[str],
+    category_id_to_category: Dict[int, Category],
+) -> Tuple[Category, List[float]]:
+    """Parse a line into its category and the numbers that follow the class ID."""
+    try:
+        category_id = int(values[0])
+    except ValueError:
+        raise _label_error(
+            label_path, line_number, f"class ID '{values[0]}' is not an integer"
+        ) from None
+    if category_id not in category_id_to_category:
+        raise _label_error(label_path, line_number, f"unknown class ID {category_id}")
+
+    numbers = []
+    for value in values[1:]:
+        try:
+            number = float(value)
+        except ValueError:
+            number = math.nan
+        if not math.isfinite(number):
+            raise _label_error(
+                label_path, line_number, f"'{value}' is not a finite number"
+            )
+        numbers.append(number)
+    return category_id_to_category[category_id], numbers
+
+
+def _check_confidence(label_path: Path, line_number: int, confidence: float) -> float:
+    if not 0 <= confidence <= 1:
+        raise _label_error(
+            label_path, line_number, f"confidence {confidence} is outside 0 to 1"
+        )
+    return confidence
+
+
+def _label_error(label_path: Path, line_number: int, reason: str) -> YOLOLabelError:
+    return YOLOLabelError(f"{label_path}, line {line_number}: {reason}")
