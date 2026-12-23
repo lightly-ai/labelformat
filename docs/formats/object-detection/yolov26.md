@@ -36,7 +36,7 @@ labelformat convert \
     --input-format coco \
     --input-file dataset/annotations/instances_train.json \
     --output-format yolov26 \
-    --output-folder dataset/yolov26_labels \
+    --output-file dataset/yolov26_labels/data.yaml \
     --output-split train
 ```
 

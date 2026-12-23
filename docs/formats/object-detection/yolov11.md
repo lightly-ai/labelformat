@@ -212,7 +212,7 @@ labelformat convert \
     --input-format coco \
     --input-file dataset/annotations/instances_train.json \
     --output-format yolov11 \
-    --output-folder dataset/yolov11_labels \
+    --output-file dataset/yolov11_labels/data.yaml \
     --output-split train
 ```
 
