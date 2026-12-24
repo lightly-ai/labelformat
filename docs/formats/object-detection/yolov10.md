@@ -1,6 +1,6 @@
 ---
 title: "YOLOv10 Label Format: TXT Files, data.yaml & Example"
-description: "YOLOv10 label format explained: one .txt file per image, normalized class x y width height values, data.yaml, folder structure, and conversion from COCO."
+description: "YOLOv10 label format explained: one .txt file per image, class IDs, normalized x y width and height values, data.yaml, folder structure, and conversion from COCO."
 ---
 
 # YOLOv10 Object Detection Format
