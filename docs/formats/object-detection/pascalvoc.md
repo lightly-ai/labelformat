@@ -1,3 +1,8 @@
+---
+title: "Pascal VOC Format: XML Annotation Structure & Example"
+description: "Pascal VOC annotation format explained: one XML file per image, bndbox pixel coordinates (xmin, ymin, xmax, ymax), a full example, and COCO conversion."
+---
+
 # PascalVOC Object Detection Format
 
 ## Overview
@@ -5,15 +10,16 @@ PascalVOC (Visual Object Classes) is a widely used format for object detection t
 
 ## Specification
 Each XML annotation file contains:
+
 - Image metadata (filename, size, etc.)
 - List of objects, each with:
-  - Class name (string, allows spaces, e.g., "traffic light" or "stop sign")
-  - Bounding box coordinates as integer pixel values:
-    - xmin: left-most pixel coordinate
-    - ymin: top-most pixel coordinate
-    - xmax: right-most pixel coordinate
-    - ymax: bottom-most pixel coordinate
-  - Optional attributes (difficult, truncated, occluded)
+    - Class name (string, allows spaces, e.g., "traffic light" or "stop sign")
+    - Bounding box coordinates as integer pixel values:
+        - xmin: left-most pixel coordinate
+        - ymin: top-most pixel coordinate
+        - xmax: right-most pixel coordinate
+        - ymax: bottom-most pixel coordinate
+    - Optional attributes (difficult, truncated, occluded)
 
 ## Directory Structure
 ```
@@ -55,9 +61,9 @@ dataset/
 - Coordinates are in absolute pixel values (not normalized)
 - Bounding boxes use XYXY format (xmin, ymin, xmax, ymax)
 - Each object can have optional attributes:
-  - `difficult`: Indicates hard to recognize objects
-  - `truncated`: Indicates objects partially outside the image
-  - `occluded`: Indicates partially obscured objects
+    - `difficult`: Indicates hard to recognize objects
+    - `truncated`: Indicates objects partially outside the image
+    - `occluded`: Indicates partially obscured objects
 
 ## Converting with Labelformat
 
@@ -82,12 +88,15 @@ labelformat convert \
     --output-file coco-labels/annotations.json
 ```
 
+### PascalVOC to YOLO
+See the step-by-step guide: [Converting Pascal VOC to YOLO](../../tutorials/converting-pascal-voc-to-yolo.md).
+
 ### Required Arguments
 - For input:
-  - `--input-folder`: Directory containing PascalVOC XML files
-  - `--category-names`: Comma-separated list of category names (e.g., 'dog,cat')
+    - `--input-folder`: Directory containing PascalVOC XML files
+    - `--category-names`: Comma-separated list of category names (e.g., 'dog,cat')
 - For output:
-  - `--output-folder`: Directory to save generated XML files
+    - `--output-folder`: Directory to save generated XML files
 
 ## References
 - [Original PascalVOC Dataset](http://host.robots.ox.ac.uk/pascal/VOC/)

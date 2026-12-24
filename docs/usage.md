@@ -54,8 +54,7 @@ labelformat convert \
     --input-file labelbox-export.ndjson \
     --category-names cat,dog,fish \
     --output-format coco \
-    --output-file coco-output/train.json \
-    --output-split train
+    --output-file coco-output/train.json
 ```
 
 **Handling Missing Images:**
@@ -67,6 +66,7 @@ labelformat convert \
     --task object-detection \
     --input-format kitti \
     --input-folder kitti-labels/labels \
+    --category-names cat,dog,fish \
     --images-rel-path ../images \
     --output-format pascalvoc \
     --output-folder pascalvoc-labels
@@ -135,8 +135,7 @@ labelformat convert \
     --input-file labelbox-export.ndjson \
     --category-names cat,dog,fish \
     --output-format coco \
-    --output-file coco-output/train.json \
-    --output-split train
+    --output-file coco-output/train.json
 ```
 
 ### Managing Image Paths
@@ -150,6 +149,7 @@ labelformat convert \
     --task object-detection \
     --input-format kitti \
     --input-folder kitti-labels/labels \
+    --category-names cat,dog,fish \
     --images-rel-path ../images \
     --output-format pascalvoc \
     --output-folder pascalvoc-labels
