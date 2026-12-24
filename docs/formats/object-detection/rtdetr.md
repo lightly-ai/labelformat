@@ -1,3 +1,8 @@
+---
+title: "RT-DETR Dataset Format: COCO JSON & Folder Structure"
+description: "RT-DETR uses COCO JSON annotations. See the required fields, the dataset folder structure, and how to convert YOLO or other labels to RT-DETR format."
+---
+
 # RT-DETR Object Detection Format
 
 ## Overview
@@ -9,8 +14,9 @@
   For implementation details and code, see: [GitHub Repository: lyuwenyu/RT-DETR](https://github.com/lyuwenyu/RT-DETR)
 
 > **Availability:** RT-DETR is now available in multiple frameworks:
-  - [Hugging Face Transformers](https://huggingface.co/docs/transformers/model_doc/rt_detr)
-  - [Ultralytics](https://docs.ultralytics.com/models/rtdetr/)
+>
+> - [Hugging Face Transformers](https://huggingface.co/docs/transformers/model_doc/rt_detr)
+> - [Ultralytics](https://docs.ultralytics.com/models/rtdetr/)
 
 ## Key RT-DETR Model Features
 

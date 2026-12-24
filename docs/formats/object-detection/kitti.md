@@ -1,3 +1,8 @@
+---
+title: "KITTI Label Format: All 15 Fields Explained"
+description: "KITTI label format explained: the 15 values per object, from 2D box to 3D dimensions, location and rotation_y, plus folder structure and YOLO conversion."
+---
+
 # KITTI Object Detection Format
 
 ## Overview
@@ -34,7 +39,7 @@ dataset/
 ```
 # Example: 000000.txt
 Car -1 -1 -10 614 181 727 284 -1 -1 -1 -1000 -1000 -1000 -10
-Pedestrian -1 -1 -10 123 456 789 012 -1 -1 -1 -1000 -1000 -1000 -10
+Pedestrian -1 -1 -10 423 173 460 285 -1 -1 -1 -1000 -1000 -1000 -10
 ```
 
 Note: The filename of each label file must match its corresponding image file, with .txt extension.
@@ -58,7 +63,7 @@ labelformat convert \
     --task object-detection \
     --input-format kitti \
     --input-folder kitti-labels \
-    --category-names car,pedestrian,cyclist \
+    --category-names Car,Pedestrian,Cyclist \
     --images-rel-path ../images \
     --output-format yolov8 \
     --output-file yolo-labels/data.yaml \
@@ -73,7 +78,7 @@ from labelformat.formats import KittiObjectDetectionInput, YOLOv8ObjectDetection
 # Load KITTI labels
 label_input = KittiObjectDetectionInput(
     input_folder=Path("kitti-labels"),
-    category_names="car,pedestrian,cyclist",
+    category_names="Car,Pedestrian,Cyclist",
     images_rel_path="../images"
 )
 
@@ -87,4 +92,4 @@ YOLOv8ObjectDetectionOutput(
 ## Notes
 - KITTI format uses absolute pixel coordinates (x1,y1,x2,y2) for bounding boxes
 - Some fields like truncated, occluded, dimensions etc. are optional and can be set to -1 if unknown
-- The category name (type) should match one of the predefined categories when converting 
+- The category names passed when converting must match the types in the label files exactly, including upper and lower case (`Car`, not `car`)

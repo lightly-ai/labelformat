@@ -1,3 +1,8 @@
+---
+title: "COCO Annotation Format: JSON Structure & Example"
+description: "COCO annotation format explained: the JSON structure for images, categories and annotations, [x, y, width, height] boxes, a full example, and YOLO conversion."
+---
+
 # COCO Object Detection Format
 
 ## Overview

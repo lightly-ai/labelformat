@@ -48,6 +48,7 @@ nav:
               - YOLOv26 Format: formats/object-detection/yolov26.md
       - Tutorials:
           - Converting COCO to YOLOv8: tutorials/converting-coco-to-yolov8.md
+          - Converting Pascal VOC to YOLO: tutorials/converting-pascal-voc-to-yolo.md
   - About Us: about-us.md
 
 plugins:

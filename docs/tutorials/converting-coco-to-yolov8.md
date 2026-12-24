@@ -1,3 +1,8 @@
+---
+title: "Convert COCO to YOLOv8 Format (CLI & Python)"
+description: "Step-by-step guide to convert COCO JSON annotations to YOLOv8 .txt labels and data.yaml, using one command or a short Python script."
+---
+
 # Converting COCO Labels to YOLOv8 Format
 
 This tutorial walks you through converting object detection labels from the COCO format to the YOLOv8 format using Labelformat's CLI and Python API.
@@ -146,3 +151,4 @@ You've successfully converted COCO labels to YOLOv8 format using both the CLI an
 ## Next Steps
 
 - Explore other supported 2d object detection formats in the [Supported Object Detection Formats](../formats/object-detection/index.md) section.
+- Starting from Pascal VOC XML instead? See [Converting Pascal VOC to YOLO](converting-pascal-voc-to-yolo.md).

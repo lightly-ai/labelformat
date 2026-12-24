@@ -1,3 +1,8 @@
+---
+title: "YOLOv10 Label Format: TXT Files, data.yaml & Example"
+description: "YOLOv10 label format explained: one .txt file per image, class IDs, normalized x y width and height values, data.yaml, folder structure, and conversion from COCO."
+---
+
 # YOLOv10 Object Detection Format
 
 ## Overview
@@ -135,6 +140,7 @@ For an image named `image1.jpg`, the corresponding `image1.txt` might contain:
 ```
 
 **Explanation:**
+
 - The first line represents an object of class `0` (e.g., `cat`) with its bounding box centered at `(0.716797, 0.395833)` relative to the image dimensions, and a width and height of `0.216406` and `0.147222` respectively.
 - The second line represents an object of class `1` (e.g., `dog`) with its own bounding box specifications.
 
@@ -209,26 +215,24 @@ labelformat convert \
     --input-format coco \
     --input-file dataset/annotations/instances_train.json \
     --output-format yolov10 \
-    --output-folder dataset/yolov10_labels \
+    --output-file dataset/yolov10_labels/data.yaml \
     --output-split train
 ```
 
 **Step 3: Verify the Converted Annotations**
 
-After conversion, your dataset structure will be:
+The conversion creates `data.yaml` and the label files:
 ```
 dataset/
 ├── yolov10_labels/
 │   ├── data.yaml
-│   ├── images/
-│   │   ├── image1.jpg
-│   │   ├── image2.jpg
-│   │   └── ...
 │   └── labels/
 │       ├── image1.txt
 │       ├── image2.txt
 │       └── ...
 ```
+
+Labelformat does not copy images. Before training, copy your images to `dataset/yolov10_labels/images/`, because `data.yaml` points to that folder.
 
 Contents of `data.yaml`:
 ```yaml

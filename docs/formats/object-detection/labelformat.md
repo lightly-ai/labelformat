@@ -65,7 +65,7 @@ for pil_image, filename in my_dataloader:
                 # Ensure you correctly map prediction category to Category object
                 category=categories[pred['category_id']],
                 box=BoundingBox.from_format(
-                    box=pred['box'],
+                    bbox=pred['box'],
                     format=BoundingBoxFormat(prediction_bbox_format), # Use BoundingBoxFormat enum
                 ),
                 confidence=pred.get('confidence'), # Use .get for optional confidence
@@ -89,8 +89,9 @@ labelformat_input = LabelformatObjectDetectionInput(
 )
 
 # Now labelformat_input can be used, e.g., to convert to another format:
+# from pathlib import Path
 # from labelformat.formats.lightly import LightlyObjectDetectionOutput
-# output_converter = LightlyObjectDetectionOutput(output_folder="path/to/lightly_output")
+# output_converter = LightlyObjectDetectionOutput(output_folder=Path("path/to/lightly_output"))
 # output_converter.save(labelformat_input)
 
 ```

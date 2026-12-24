@@ -1,3 +1,8 @@
+---
+title: "YOLOv26 (YOLO26) Label Format & Dataset Conversion"
+description: "YOLOv26 (YOLO26) uses the same label format as YOLOv8: one .txt file per image with normalized boxes, plus data.yaml. Convert from COCO in one command."
+---
+
 # YOLOv26 (YOLO26) Object Detection Format
 
 ## Overview
@@ -36,7 +41,7 @@ labelformat convert \
     --input-format coco \
     --input-file dataset/annotations/instances_train.json \
     --output-format yolov26 \
-    --output-folder dataset/yolov26_labels \
+    --output-file dataset/yolov26_labels/data.yaml \
     --output-split train
 ```
 
