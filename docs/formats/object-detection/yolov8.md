@@ -264,6 +264,8 @@ The format implementation includes several safeguards:
   - Category IDs must exist in the category mapping
   - A confidence must be within `[0, 1]`
   - In segmentation labels, an odd number of values after the class ID means that the last one is the confidence
+    - A polygon that misses its last coordinate also has an odd number of values, so its last value is read as the confidence without an error if it is within `[0, 1]`
+    - Polygons with fewer than 3 points are loaded, not rejected
 
 Example of a properly formatted label file, where the second line has a confidence:
 ```text

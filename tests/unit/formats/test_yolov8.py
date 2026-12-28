@@ -487,6 +487,9 @@ class TestYOLOv8ObjectDetectionInputLines:
             ("7 0.5 0.5 0.2 0.1", "unknown class ID 7"),
             ("x 0.5 0.5 0.2 0.1", "class ID 'x' is not an integer"),
             ("0.0 0.5 0.5 0.2 0.1", "class ID '0.0' is not an integer"),
+            # Invisible characters are escaped in the message.
+            ("\u200b1 0.5 0.5 0.2 0.1", r"class ID '\u200b1' is not an integer"),
+            ("0 \u200b0.5 0.5 0.2 0.1", r"'\u200b0.5' is not a finite number"),
             ("0 0.5 0.5 0.2 0.1 1.5", "confidence 1.5 is outside 0 to 1"),
             ("0 0.5 0.5 0.2 0.1 -0.1", "confidence -0.1 is outside 0 to 1"),
         ],
@@ -692,6 +695,20 @@ class TestYOLOv8InstanceSegmentationInputLines:
 
         message = str(exc_info.value)
         assert message.startswith(f"{label_path}: cannot read label file: ")
+
+
+@pytest.mark.parametrize(
+    "input_cls", [YOLOv8ObjectDetectionInput, YOLOv8InstanceSegmentationInput]
+)
+def test_read__empty_label_file_gives_image_without_objects(
+    tmp_path: Path, input_cls: YOLOv8InputClass
+) -> None:
+    config_file = _make_dataset_with_labels(tmp_path=tmp_path, labels={"a": ""})
+    input_obj = input_cls(input_file=config_file, input_split="train")
+
+    objects_per_image = [label.objects for label in input_obj.get_labels()]
+
+    assert objects_per_image == [[]]
 
 
 @pytest.mark.parametrize("input_cls, good_line, bad_line", _READERS_WITH_LINES)
