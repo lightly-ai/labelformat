@@ -54,6 +54,26 @@ def test_yolov8_inverse(tmp_path: Path, mocker: MockerFixture) -> None:
     assert list(start_label_input.get_labels()) == list(end_label_input.get_labels())
 
 
+def test_yolov8_inverse__with_confidence(tmp_path: Path, mocker: MockerFixture) -> None:
+    start_label_input = simple_object_detection_label_input.get_input(
+        with_confidence=True
+    )
+    YOLOv8ObjectDetectionOutput(
+        output_file=tmp_path / "data.yaml",
+        output_split="train",
+        save_confidence=True,
+    ).save(label_input=start_label_input)
+
+    # For YOLOv8 we have to also provide the image files.
+    _mock_input_images(mocker=mocker, folder=tmp_path / "images")
+
+    end_label_input = YOLOv8ObjectDetectionInput(
+        input_file=tmp_path / "data.yaml",
+        input_split="train",
+    )
+    assert list(start_label_input.get_labels()) == list(end_label_input.get_labels())
+
+
 def test_pascalvoc_inverse(tmp_path: Path) -> None:
     start_label_input = simple_object_detection_label_input.get_input()
     PascalVOCObjectDetectionOutput(output_folder=tmp_path).save(
