@@ -498,7 +498,7 @@ def _parse_label_line(
         raise _label_error(
             label_path=label_path,
             line_number=line_number,
-            reason=f"class ID '{values[0]}' is not an integer",
+            reason=f"class ID {values[0]!r} is not an integer",
         ) from None
     if category_id not in category_id_to_category:
         raise _label_error(
@@ -517,7 +517,7 @@ def _parse_label_line(
             raise _label_error(
                 label_path=label_path,
                 line_number=line_number,
-                reason=f"'{value}' is not a finite number",
+                reason=f"{value!r} is not a finite number",
             )
         numbers.append(number)
     return category_id_to_category[category_id], numbers
