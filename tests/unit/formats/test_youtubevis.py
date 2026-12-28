@@ -37,6 +37,14 @@ class TestYouTubeVISObjectDetectionTrackInput:
 
         assert list(label_input.get_categories()) == [Category(id=1, name="cat")]
 
+    def test_get_categories__non_ascii_name(self, tmp_path: Path) -> None:
+        input_file = tmp_path / "instances.json"
+        data = {"categories": [{"id": 1, "name": "Tür"}]}
+        input_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        label_input = YouTubeVISObjectDetectionTrackInput(input_file=input_file)
+
+        assert list(label_input.get_categories()) == [Category(id=1, name="Tür")]
+
     def test_get_videos(self, tmp_path: Path) -> None:
         input_file = _write_youtube_vis_json(tmp_path / "instances.json")
         label_input = YouTubeVISObjectDetectionTrackInput(input_file=input_file)

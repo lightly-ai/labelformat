@@ -80,9 +80,10 @@ class _CVATBaseInput:
         )
 
     def __init__(self, input_file: Path) -> None:
-        xml_text = input_file.read_text()
+        # Pass bytes so that the XML parser uses the encoding declared in the file.
+        xml_bytes = input_file.read_bytes()
         try:
-            self._data = CVATAnnotations.from_xml(xml_text)
+            self._data = CVATAnnotations.from_xml(xml_bytes)
         except Exception as ex:
             raise ValueError(f"Could not parse XML file {input_file}: {ex}") from ex
 

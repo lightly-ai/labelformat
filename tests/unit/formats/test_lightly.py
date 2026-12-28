@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import PIL.Image
 import pytest
 from pytest_mock import MockerFixture
 
@@ -132,6 +133,28 @@ class TestLightlyObjectDetectionInput:
                 ],
             ),
         ]
+
+    def test_get_labels__non_ascii_names(self, tmp_path: Path) -> None:
+        schema = {
+            "task_type": "object-detection",
+            "categories": [{"name": "Tür", "id": 0}],
+        }
+        label = {
+            "file_name": "Tür.jpg",
+            "predictions": [{"category_id": 0, "bbox": [10.0, 20.0, 20.0, 20.0]}],
+        }
+        (tmp_path / "labels").mkdir()
+        for filename, data in [("schema.json", schema), ("label.json", label)]:
+            (tmp_path / "labels" / filename).write_text(
+                json.dumps(data, ensure_ascii=False), encoding="utf-8"
+            )
+        (tmp_path / "images").mkdir()
+        PIL.Image.new(mode="RGB", size=(100, 200)).save(tmp_path / "images/Tür.jpg")
+
+        label_input = LightlyObjectDetectionInput(input_folder=tmp_path / "labels")
+        labels = list(label_input.get_labels())
+        assert [label.image.filename for label in labels] == ["Tür.jpg"]
+        assert labels[0].objects[0].category == Category(id=0, name="Tür")
 
     def test_get_labels__raises_label_without_image(self, tmp_path: Path) -> None:
         # Prepare inputs.

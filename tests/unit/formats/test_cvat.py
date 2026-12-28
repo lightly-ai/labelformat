@@ -77,6 +77,27 @@ class TestCVATObjectDetectionInput:
             )
         ]
 
+    @pytest.mark.parametrize("encoding", ["utf-8", "iso-8859-1"])
+    def test_get_categories__declared_encoding(
+        self, tmp_path: Path, encoding: str
+    ) -> None:
+        annotation = f"""<?xml version="1.0" encoding="{encoding}"?>
+          <annotations>
+            <meta>
+              <task>
+                <labels>
+                  <label><name>Tür</name></label>
+                </labels>
+              </task>
+            </meta>
+          </annotations>
+        """
+        xml_path = tmp_path / "annotations.xml"
+        xml_path.write_bytes(annotation.encode(encoding))
+
+        label_input = CVATObjectDetectionInput(xml_path)
+        assert list(label_input.get_categories()) == [Category(id=1, name="Tür")]
+
     def test___init___invalid_xml(self, tmp_path: Path) -> None:
         invalid_annotation = """
           <annotations>

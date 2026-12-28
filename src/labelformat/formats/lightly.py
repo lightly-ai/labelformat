@@ -72,7 +72,7 @@ class LightlyObjectDetectionInput(ObjectDetectionInput):
         for json_path in self._input_folder.rglob("*.json"):
             if json_path.name == "schema.json":
                 continue
-            data = json.loads(json_path.read_text())
+            data = json.loads(json_path.read_text(encoding="utf-8"))
             if data["file_name"] not in filename_to_image:
                 if self._skip_labels_without_image:
                     continue
@@ -103,7 +103,7 @@ class LightlyObjectDetectionInput(ObjectDetectionInput):
 
     def _get_categories(self) -> Sequence[Category]:
         schema_path = self._input_folder / "schema.json"
-        schema_json = json.loads(schema_path.read_text())
+        schema_json = json.loads(schema_path.read_text(encoding="utf-8"))
         if schema_json["task_type"] != "object-detection":
             raise ValueError(
                 f"Schema type '{schema_json['task_type']}' is not supported. "
