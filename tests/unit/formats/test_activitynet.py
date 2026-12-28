@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import json
+from argparse import ArgumentParser
 from pathlib import Path
 
 import pytest
@@ -168,6 +171,43 @@ class TestActivityNetTemporalClassificationDatabaseInput:
         assert labels[0].resolution is None
         assert labels[0].url is None
 
+    def test_add_cli_arguments(self, tmp_path: Path) -> None:
+        parser = ArgumentParser()
+        ActivityNetTemporalClassificationInput.add_cli_arguments(parser)
+        input_file = tmp_path / "activity_net.json"
+
+        args = parser.parse_args(
+            ["--input-file", str(input_file), "--input-split", "validation"]
+        )
+        assert args.input_file == input_file
+        assert args.input_split == "validation"
+
+    def test_rejects_non_dict_database_entry(self, tmp_path: Path) -> None:
+        input_file = tmp_path / "invalid.json"
+        input_file.write_text(json.dumps({"database": {"v_test_video": "invalid"}}))
+
+        with pytest.raises(ParseError, match="Invalid database entry"):
+            ActivityNetTemporalClassificationInput(input_file=input_file)
+
+    def test_rejects_non_list_annotations(self, tmp_path: Path) -> None:
+        input_file = tmp_path / "invalid.json"
+        input_file.write_text(
+            json.dumps(
+                {
+                    "database": {
+                        "v_test_video": {
+                            "duration": 82.75,
+                            "subset": "validation",
+                            "annotations": "not-a-list",
+                        }
+                    }
+                }
+            )
+        )
+
+        with pytest.raises(ParseError, match="Invalid annotations"):
+            ActivityNetTemporalClassificationInput(input_file=input_file)
+
 
 class TestActivityNetTemporalClassificationResultsInput:
     def test_get_labels(self, tmp_path: Path) -> None:
@@ -210,6 +250,53 @@ class TestActivityNetTemporalClassificationResultsInput:
         )
 
         with pytest.raises(ParseError, match="segment"):
+            ActivityNetTemporalClassificationInput(input_file=input_file)
+
+    def test_rejects_non_list_results_entry(self, tmp_path: Path) -> None:
+        input_file = tmp_path / "invalid.json"
+        input_file.write_text(json.dumps({"results": {"v_test_video": "invalid"}}))
+
+        with pytest.raises(ParseError, match="Invalid annotations"):
+            ActivityNetTemporalClassificationInput(input_file=input_file)
+
+    @pytest.mark.parametrize("bad_label", ["", None, 123])
+    def test_rejects_empty_or_non_string_label(
+        self, tmp_path: Path, bad_label: object
+    ) -> None:
+        input_file = tmp_path / "invalid.json"
+        input_file.write_text(
+            json.dumps(
+                {
+                    "results": {
+                        "v_test_video": [
+                            {"label": bad_label, "segment": [0.58, 6.16]},
+                        ]
+                    }
+                }
+            )
+        )
+
+        with pytest.raises(ParseError, match="non-empty 'label'"):
+            ActivityNetTemporalClassificationInput(input_file=input_file)
+
+    @pytest.mark.parametrize("bad_segment", [[-1.0, 5.0], [5.0, 5.0], [6.0, 2.0]])
+    def test_rejects_out_of_order_or_negative_segment(
+        self, tmp_path: Path, bad_segment: list[float]
+    ) -> None:
+        input_file = tmp_path / "invalid.json"
+        input_file.write_text(
+            json.dumps(
+                {
+                    "results": {
+                        "v_test_video": [
+                            {"label": "Person walking", "segment": bad_segment},
+                        ]
+                    }
+                }
+            )
+        )
+
+        with pytest.raises(ParseError, match="start must be non-negative"):
             ActivityNetTemporalClassificationInput(input_file=input_file)
 
 
