@@ -339,8 +339,8 @@ class _YOLOv8BaseOutput:
         parser.add_argument(
             "--save-confidence",
             action="store_true",
-            help="Write the confidence of each object that has one. Ultralytics "
-            "can't train on such files",
+            help="Write the confidence of each object that has one. YOLO "
+            "training can't use such files",
         )
 
     def __init__(

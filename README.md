@@ -220,7 +220,7 @@ optional arguments:
   --output-split OUTPUT_SPLIT
                         Split to use
   --save-confidence     Write the confidence of each object that has one.
-                        Ultralytics can't train on such files
+                        YOLO training can't use such files
 ```
 
 ### Code

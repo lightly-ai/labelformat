@@ -962,7 +962,7 @@ class TestYOLOv8OutputSaveConfidence:
             BoundingBox(xmin=0, ymin=0, xmax=100, ymax=200),
             BoundingBox(xmin=40, ymin=60, xmax=45, ymax=90),
         ]
-        confidences = [0.0, 1.0, 0.4]
+        confidences = [0.0, 1.0, 0.123456789]
         _save_detections(
             output_file=tmp_path / "data.yaml",
             labels=[
@@ -997,7 +997,7 @@ class TestYOLOv8OutputSaveConfidence:
     ) -> None:
         _save_image(tmp_path)
         polygons: List[List[Point]] = [_TRIANGLE, [(10, 20), (50, 20)], [(30, 40)]]
-        confidences = [0.0, 1.0, 0.4]
+        confidences = [0.0, 1.0, 0.123456789]
         _save_segmentations(
             output_file=tmp_path / "data.yaml",
             labels=[
@@ -1149,11 +1149,11 @@ class TestYOLOv8OutputSaveConfidence:
             _save_confidences(
                 output_cls=output_cls,
                 output_file=tmp_path / "data.yaml",
-                confidences_per_image=[[0.4]],
+                confidences_per_image=[[0.4, None]],
                 **output_kwargs,
             )
 
-        assert (tmp_path / "labels" / "image.txt").read_text() == expected
+        assert (tmp_path / "labels" / "image.txt").read_text() == expected * 2
         assert _writer_warnings(caplog) == []
 
     @pytest.mark.parametrize("save_confidence", [True, False])
