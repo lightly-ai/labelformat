@@ -204,6 +204,17 @@ class TestCOCOInstanceSegmentationOutput:
         assert [annotation["iscrowd"] for annotation in annotations] == [0, 0]
 
 
+class TestCOCOSingleInstanceSegmentation:
+    def test_coco_single_instance_segmentation__is_crowd_by_position_raises(
+        self,
+    ) -> None:
+        # confidence comes before is_crowd, so a positional True must not be accepted.
+        category = Category(id=0, name="cat")
+        segmentation = MultiPolygon(polygons=[[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]])
+        with pytest.raises(TypeError, match="Confidence must be a float"):
+            COCOSingleInstanceSegmentation(category, segmentation, True)
+
+
 def _create_coco_instance_segmentation_file(
     tmp_path: Path, segmentation: object, iscrowd: object
 ) -> Path:
