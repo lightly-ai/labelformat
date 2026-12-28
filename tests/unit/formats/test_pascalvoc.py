@@ -122,3 +122,21 @@ class TestPascalVOCObjectDetectionOutput:
             </annotation>
         """
         assert contents == expected.replace(" ", "").replace("\n", "")
+
+    def test_save__image_in_subfolder(self, tmp_path: Path) -> None:
+        output_folder = tmp_path / "labels"
+        label_input = simple_object_detection_label_input.get_input(
+            filename="subdir/image.jpg"
+        )
+        PascalVOCObjectDetectionOutput(output_folder=output_folder).save(
+            label_input=label_input
+        )
+        assert list(output_folder.rglob("*.xml")) == [
+            output_folder / "subdir" / "image.xml"
+        ]
+
+        # The labels can be loaded back.
+        loaded_input = PascalVOCObjectDetectionInput(
+            input_folder=output_folder, category_names="cat,dog,cow"
+        )
+        assert list(loaded_input.get_labels()) == list(label_input.get_labels())
